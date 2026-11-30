@@ -1,0 +1,2174 @@
+let v2Store = TournamentModel.createStore();
+let lastPersistedStore = null;
+let storageReady = false;
+let applicationReady = false;
+let savingInProgress = false;
+let selectedTournamentId = null;
+let selectedCategoryId = null;
+const v2Repository = TournamentRepository.createLocalStorageRepository();
+
+function updateStorageStatus(message, hasError = false) {
+  const status = document.getElementById("sync-status");
+  const dot = document.querySelector(".status-dot");
+  status.textContent = message;
+  dot.classList.toggle("error", hasError);
+}
+
+function cloneStore(store) {
+  return JSON.parse(JSON.stringify(store));
+}
+
+function renderApplication() {
+  renderTournaments();
+  renderParticipants();
+  renderGroups();
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  if (document.getElementById("dashboard").classList.contains("active")) renderDashboard();
+}
+
+async function loadApplicationState() {
+  updateStorageStatus("Loading local tournament data…");
+  try {
+    v2Store = await v2Repository.load();
+    lastPersistedStore = cloneStore(v2Store);
+    storageReady = true;
+    updateStorageStatus("Local tournament data loaded");
+  } catch (error) {
+    v2Store = TournamentModel.createStore();
+    storageReady = false;
+    updateStorageStatus(`${error.message} Saving is paused to protect existing data.`, true);
+  } finally {
+    applicationReady = true;
+    renderApplication();
+  }
+}
+
+async function persistStore(store, successMessage, restoreOnFailure) {
+  if (!storageReady || savingInProgress) return false;
+  savingInProgress = true;
+  updateStorageStatus("Saving local tournament data…");
+  try {
+    const savedAt = await v2Repository.save(store);
+    v2Store = store;
+    lastPersistedStore = cloneStore(store);
+    updateStorageStatus(`${successMessage} ${new Date(savedAt).toLocaleTimeString()}`);
+    return true;
+  } catch (error) {
+    if (restoreOnFailure && lastPersistedStore) {
+      v2Store = cloneStore(lastPersistedStore);
+      renderApplication();
+    }
+    updateStorageStatus(`Unable to save local V2 data: ${error.message} Changes were not saved.`, true);
+    return false;
+  } finally {
+    savingInProgress = false;
+  }
+}
+
+async function persistImportedBackup(text) {
+  if (!storageReady || savingInProgress) return false;
+  savingInProgress = true;
+  updateStorageStatus("Importing and saving local tournament data…");
+  try {
+    const importedStore = await v2Repository.importBackup(text);
+    v2Store = importedStore;
+    lastPersistedStore = cloneStore(importedStore);
+    updateStorageStatus(`Backup imported and saved on this device at ${new Date().toLocaleTimeString()}`);
+    return true;
+  } catch (error) {
+    updateStorageStatus(`Unable to import local V2 backup: ${error.message} Existing data was kept.`, true);
+    throw error;
+  } finally {
+    savingInProgress = false;
+  }
+}
+
+function saveV2State() {
+  return persistStore(v2Store, "Saved on this device at", true);
+}
+
+function guardApplicationActions(event) {
+  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button")) return;
+  if (applicationReady && storageReady && !savingInProgress && !backupImportInProgress) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+document.addEventListener("click", guardApplicationActions, true);
+document.addEventListener("submit", guardApplicationActions, true);
+
+function switchV2Tab(tabId) {
+  document.querySelectorAll(".tab-content").forEach((element) => {
+    element.classList.remove("active");
+  });
+  document.querySelectorAll(".v2-nav button").forEach((button) => {
+    button.classList.remove("active");
+  });
+  document.getElementById(tabId).classList.add("active");
+  document.querySelector(`[data-tab="${tabId}"]`).classList.add("active");
+}
+
+function renderTournaments() {
+  const container = document.getElementById("tournament-list");
+  const tournaments = Object.values(v2Store.tournaments);
+
+  if (tournaments.length === 0) {
+    container.className = "empty-state";
+    container.textContent = "No tournaments configured yet.";
+    return;
+  }
+
+  container.className = "";
+  container.innerHTML = tournaments.map((tournament) => `
+    <article class="list-item ${tournament.id === selectedTournamentId ? "selected" : ""}" data-tournament-id="${escapeHtml(tournament.id)}">
+      <h3>${escapeHtml(tournament.name)}</h3>
+      <p>${escapeHtml(tournament.status)} | ${escapeHtml(formatDateRange(tournament))}</p>
+      ${tournament.description ? `<p>${escapeHtml(tournament.description)}</p>` : ""}
+      <div class="list-actions">
+        <button class="small-btn" type="button" data-action="select" data-id="${escapeHtml(tournament.id)}">Select</button>
+        <button class="small-btn" type="button" data-action="edit" data-id="${escapeHtml(tournament.id)}">Edit</button>
+      </div>
+    </article>
+  `).join("");
+  renderCategories();
+  renderCourts();
+}
+
+function renderCourts() {
+  const tournament = getSelectedTournament();
+  const management = document.getElementById("court-management");
+  const list = document.getElementById("court-list");
+  if (!tournament) {
+    management.hidden = true;
+    return;
+  }
+  management.hidden = false;
+  tournament.courts = tournament.courts || {};
+  const courts = Object.values(tournament.courts);
+  list.className = courts.length ? "" : "empty-state";
+  list.innerHTML = courts.length ? courts.map((court) => `
+    <article class="list-item">
+      <h3>${escapeHtml(court.name)}</h3>
+      <div class="list-actions">
+        <button class="small-btn" type="button" data-court-action="edit" data-court-id="${escapeHtml(court.id)}">Rename</button>
+        <button class="small-btn" type="button" data-court-action="remove" data-court-id="${escapeHtml(court.id)}">Remove</button>
+      </div>
+    </article>
+  `).join("") : "No courts configured.";
+}
+
+function resetCourtForm() {
+  document.getElementById("court-form").reset();
+  document.getElementById("court-id").value = "";
+  document.getElementById("court-error").textContent = "";
+  document.getElementById("save-court").textContent = "Add court";
+  document.getElementById("cancel-court").hidden = true;
+}
+
+document.getElementById("court-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const tournament = getSelectedTournament();
+  if (!tournament) return;
+  tournament.courts = tournament.courts || {};
+  const id = document.getElementById("court-id").value;
+  const name = document.getElementById("court-name").value.trim();
+  const errorElement = document.getElementById("court-error");
+  if (!name) {
+    errorElement.textContent = "Court name is required.";
+    return;
+  }
+  if (Object.values(tournament.courts).some((court) =>
+      court.id !== id && court.name.trim().toLowerCase() === name.toLowerCase())) {
+    errorElement.textContent = "Court names must be unique.";
+    return;
+  }
+  if (id && tournament.courts[id]) {
+    tournament.courts[id].name = name;
+    Object.values(tournament.categories || {}).forEach((category) => {
+      Object.values(category.matches || {}).concat(Object.values(category.playoffs?.matches || {}))
+        .forEach((match) => {
+          if (match.courtId === id) match.court = name;
+        });
+    });
+  } else {
+    const court = TournamentModel.createCourt({ name });
+    tournament.courts[court.id] = court;
+  }
+  resetCourtForm();
+  renderCourts();
+  renderFixtures();
+  renderPlayoffs();
+  renderDashboard();
+  saveV2State();
+});
+
+document.getElementById("cancel-court").addEventListener("click", resetCourtForm);
+
+document.getElementById("court-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-court-action]");
+  if (!button) return;
+  const tournament = getSelectedTournament();
+  if (!tournament) return;
+  tournament.courts = tournament.courts || {};
+  const courtId = button.dataset.courtId;
+  const court = tournament.courts[courtId];
+  if (!court) return;
+  if (button.dataset.courtAction === "edit") {
+    document.getElementById("court-id").value = court.id;
+    document.getElementById("court-name").value = court.name;
+    document.getElementById("save-court").textContent = "Rename court";
+    document.getElementById("cancel-court").hidden = false;
+    document.getElementById("court-name").focus();
+    return;
+  }
+  if (!window.confirm(`Remove ${court.name}? Existing match assignments will be cleared.`)) return;
+  delete tournament.courts[courtId];
+  Object.values(tournament.categories || {}).forEach((category) => {
+    Object.values(category.matches || {}).concat(Object.values(category.playoffs?.matches || {}))
+      .forEach((match) => {
+        if (match.courtId === courtId) {
+          match.courtId = "";
+          match.court = "";
+        }
+      });
+  });
+  resetCourtForm();
+  renderCourts();
+  renderFixtures();
+  renderPlayoffs();
+  renderDashboard();
+  saveV2State();
+});
+
+function formatDateRange(tournament) {
+  if (!tournament.startDate) return "Date not set";
+  if (!tournament.endDate || tournament.endDate === tournament.startDate) {
+    return tournament.startDate;
+  }
+  return `${tournament.startDate} - ${tournament.endDate}`;
+}
+
+function escapeHtml(value) {
+  const element = document.createElement("div");
+  element.textContent = String(value);
+  return element.innerHTML;
+}
+
+function renderCourtOptions(tournament, selectedCourtId = "") {
+  const courts = Object.values(tournament?.courts || {});
+  return `<option value="">Unassigned</option>${courts.map((court) =>
+    `<option value="${escapeHtml(court.id)}"${court.id === selectedCourtId ? " selected" : ""}>${escapeHtml(court.name)}</option>`
+  ).join("")}`;
+}
+
+function tournamentCourtName(tournament, courtId) {
+  return courtId ? tournament?.courts?.[courtId]?.name || "" : "";
+}
+
+document.querySelectorAll(".v2-nav button").forEach((button) => {
+  button.addEventListener("click", () => {
+    switchV2Tab(button.dataset.tab);
+    if (button.dataset.tab === "dashboard") renderDashboard();
+  });
+});
+
+function openTournamentForm(tournament = null) {
+  document.getElementById("tournament-form").hidden = false;
+  document.getElementById("tournament-error").textContent = "";
+  document.getElementById("tournament-id").value = tournament ? tournament.id : "";
+  document.getElementById("tournament-name").value = tournament ? tournament.name : "";
+  document.getElementById("tournament-start").value = tournament ? tournament.startDate : "";
+  document.getElementById("tournament-end").value = tournament ? tournament.endDate : "";
+  document.getElementById("tournament-status").value = tournament ? tournament.status : "draft";
+  document.getElementById("tournament-description").value = tournament ? tournament.description : "";
+  document.getElementById("tournament-name").focus();
+}
+
+function closeTournamentForm() {
+  document.getElementById("tournament-form").reset();
+  document.getElementById("tournament-form").hidden = true;
+  document.getElementById("tournament-error").textContent = "";
+}
+
+document.getElementById("new-tournament").addEventListener("click", () => openTournamentForm());
+
+document.getElementById("cancel-tournament").addEventListener("click", closeTournamentForm);
+
+document.getElementById("tournament-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = document.getElementById("tournament-id").value;
+  const name = document.getElementById("tournament-name").value.trim();
+  const startDate = document.getElementById("tournament-start").value;
+  const endDate = document.getElementById("tournament-end").value;
+  const errorElement = document.getElementById("tournament-error");
+
+  if (!name) {
+    errorElement.textContent = "Tournament name is required.";
+    return;
+  }
+  if (endDate && startDate && endDate < startDate) {
+    errorElement.textContent = "End date cannot be before start date.";
+    return;
+  }
+
+  if (id && v2Store.tournaments[id]) {
+    Object.assign(v2Store.tournaments[id], {
+      name,
+      startDate,
+      endDate,
+      status: document.getElementById("tournament-status").value,
+      description: document.getElementById("tournament-description").value.trim()
+    });
+  } else {
+    const tournament = TournamentModel.createTournament({
+      name,
+      startDate,
+      endDate,
+      status: document.getElementById("tournament-status").value,
+      description: document.getElementById("tournament-description").value.trim()
+    });
+    v2Store.tournaments[tournament.id] = tournament;
+    selectedTournamentId = tournament.id;
+  }
+
+  closeTournamentForm();
+  renderTournaments();
+  saveV2State();
+});
+
+document.getElementById("tournament-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const tournament = v2Store.tournaments[button.dataset.id];
+  if (!tournament) return;
+
+  if (button.dataset.action === "edit") {
+    openTournamentForm(tournament);
+  } else {
+    selectedTournamentId = tournament.id;
+    selectedCategoryId = null;
+    renderTournaments();
+    renderParticipants();
+    renderGroups();
+    renderFixtures();
+    renderStandings();
+    renderPlayoffs();
+  }
+});
+
+function getSelectedTournament() {
+  return selectedTournamentId ? v2Store.tournaments[selectedTournamentId] : null;
+}
+
+function openCategoryForm(category = null) {
+  const tournament = getSelectedTournament();
+  if (!tournament) {
+    document.getElementById("category-error").textContent = "Select a tournament before adding a category.";
+    switchV2Tab("tournaments");
+    return;
+  }
+
+  document.getElementById("category-form").hidden = false;
+  document.getElementById("category-error").textContent = "";
+  document.getElementById("category-id").value = category ? category.id : "";
+  document.getElementById("category-name").value = category ? category.name : "";
+  document.getElementById("category-type").value = category ? category.type : "doubles";
+  document.getElementById("category-name").focus();
+}
+
+function closeCategoryForm() {
+  document.getElementById("category-form").reset();
+  document.getElementById("category-form").hidden = true;
+  document.getElementById("category-error").textContent = "";
+}
+
+function renderCategories() {
+  const tournament = getSelectedTournament();
+  const container = document.getElementById("category-list");
+  const context = document.getElementById("category-context");
+
+  if (!tournament) {
+    context.textContent = "Select a tournament first.";
+    container.className = "empty-state";
+    container.textContent = "Select a tournament first.";
+    return;
+  }
+
+  context.textContent = `Tournament: ${tournament.name}`;
+  const categories = Object.values(tournament.categories);
+  if (categories.length === 0) {
+    container.className = "empty-state";
+    container.textContent = "No categories configured for this tournament.";
+    return;
+  }
+
+  container.className = "";
+  container.innerHTML = categories.map((category) => `
+    <article class="list-item">
+      <h3>${escapeHtml(category.name)}</h3>
+      <p>${category.type === "doubles" ? "Doubles" : "Singles"} | ${category.locked ? "Locked" : "Open"}</p>
+      <div class="list-actions">
+        <button class="small-btn" type="button" data-category-action="select" data-category-id="${escapeHtml(category.id)}">Select</button>
+        <button class="small-btn" type="button" data-category-action="edit" data-category-id="${escapeHtml(category.id)}">Edit</button>
+      </div>
+    </article>
+  `).join("");
+}
+
+document.getElementById("new-category").addEventListener("click", () => openCategoryForm());
+document.getElementById("cancel-category").addEventListener("click", closeCategoryForm);
+
+document.getElementById("category-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const tournament = getSelectedTournament();
+  if (!tournament) {
+    document.getElementById("category-error").textContent = "Select a tournament first.";
+    return;
+  }
+
+  const id = document.getElementById("category-id").value;
+  const name = document.getElementById("category-name").value.trim();
+  const type = document.getElementById("category-type").value;
+  const errorElement = document.getElementById("category-error");
+
+  if (!name) {
+    errorElement.textContent = "Category name is required.";
+    return;
+  }
+  if (tournament.categories[id] && tournament.categories[id].locked) {
+    errorElement.textContent = "Locked categories cannot be edited.";
+    return;
+  }
+  const existingCategory = tournament.categories[id];
+  if (existingCategory && existingCategory.type !== type
+      && (Object.keys(existingCategory.participants).length
+        || Object.keys(existingCategory.teams).length
+        || Object.keys(existingCategory.groups).length
+        || Object.keys(existingCategory.fixtures).length
+        || Object.keys(existingCategory.matches).length)) {
+    errorElement.textContent = "Participant type cannot change after participants or groups are configured.";
+    return;
+  }
+
+  if (id && tournament.categories[id]) {
+    Object.assign(tournament.categories[id], { name, type });
+  } else {
+    const category = TournamentModel.createCategory({ name, type });
+    tournament.categories[category.id] = category;
+  }
+
+  closeCategoryForm();
+  renderCategories();
+  saveV2State();
+});
+
+document.getElementById("category-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-category-action]");
+  if (!button) return;
+  const tournament = getSelectedTournament();
+  if (!tournament) return;
+  const category = tournament.categories[button.dataset.categoryId];
+  if (!category) return;
+  if (button.dataset.categoryAction === "edit") {
+    openCategoryForm(category);
+  } else {
+    selectedCategoryId = category.id;
+    renderParticipants();
+    renderGroups();
+    renderFixtures();
+    renderStandings();
+    renderPlayoffs();
+  }
+});
+
+function getSelectedCategory() {
+  const tournament = getSelectedTournament();
+  return tournament && selectedCategoryId
+    ? tournament.categories[selectedCategoryId]
+    : null;
+}
+
+function openPlayerForm(player = null) {
+  const category = getSelectedCategory();
+  if (!category) {
+    switchV2Tab("categories");
+    return;
+  }
+  if (category.locked) {
+    document.getElementById("player-error").textContent = "Locked categories cannot accept player changes.";
+    return;
+  }
+  document.getElementById("player-form").hidden = false;
+  document.getElementById("player-error").textContent = "";
+  document.getElementById("player-id").value = player ? player.id : "";
+  document.getElementById("player-name").value = player ? player.name : "";
+  document.getElementById("player-name").focus();
+}
+
+function closePlayerForm() {
+  document.getElementById("player-form").reset();
+  document.getElementById("player-form").hidden = true;
+  document.getElementById("player-error").textContent = "";
+}
+
+function renderPlayerOptions(selectedId = "") {
+  const category = getSelectedCategory();
+  if (!category) return;
+  const options = Object.values(category.participants).map((player) =>
+    `<option value="${escapeHtml(player.id)}" ${player.id === selectedId ? "selected" : ""}>${escapeHtml(player.name)}</option>`
+  ).join("");
+  document.getElementById("team-player-1").innerHTML = `<option value="">Choose player</option>${options}`;
+  document.getElementById("team-player-2").innerHTML = `<option value="">Choose player</option>${options}`;
+}
+
+function renderParticipants() {
+  const tournament = getSelectedTournament();
+  const category = getSelectedCategory();
+  const context = document.getElementById("participant-context");
+  const playerContainer = document.getElementById("player-list");
+  const teamManagement = document.getElementById("team-management");
+
+  if (!tournament || !category) {
+    context.textContent = "Select a category first.";
+    playerContainer.className = "empty-state";
+    playerContainer.textContent = "Select a category first.";
+    teamManagement.hidden = true;
+    return;
+  }
+
+  context.textContent = `${tournament.name} / ${category.name} (${category.type})`;
+  teamManagement.hidden = category.type !== "doubles";
+  const players = Object.values(category.participants);
+
+  if (players.length === 0) {
+    playerContainer.className = "empty-state";
+    playerContainer.textContent = "No players registered yet.";
+  } else {
+    playerContainer.className = "";
+    playerContainer.innerHTML = players.map((player) => `
+      <article class="list-item">
+        <h3>${escapeHtml(player.name)}</h3>
+        <div class="list-actions">
+          <button class="small-btn" type="button" data-player-action="edit" data-player-id="${escapeHtml(player.id)}">Edit</button>
+          <button class="small-btn" type="button" data-player-action="remove" data-player-id="${escapeHtml(player.id)}">Remove</button>
+        </div>
+      </article>
+    `).join("");
+  }
+  renderTeams();
+  renderPlayerOptions();
+}
+
+function getCategoryEntrants(category) {
+  const entries = category.type === "doubles" ? category.teams : category.participants;
+  return Object.values(entries).map((entrant) => ({
+    id: entrant.id,
+    name: entrant.name
+  }));
+}
+
+function invalidateGroupApproval(category) {
+  if (category.groupConfig) category.groupConfig.approved = false;
+}
+
+function addEntrantToGroups(category, entrantId) {
+  const groups = Object.values(category.groups || {});
+  if (groups.length === 0) return;
+  invalidateGroupApproval(category);
+  if (category.groupConfig?.allocationMethod === "automatic") {
+    groups.sort((left, right) => left.entrantIds.length - right.entrantIds.length);
+    groups[0].entrantIds.push(entrantId);
+  }
+}
+
+function removeEntrantFromGroups(category, entrantId) {
+  invalidateGroupApproval(category);
+  Object.values(category.groups || {}).forEach((group) => {
+    group.entrantIds = group.entrantIds.filter((id) => id !== entrantId);
+  });
+}
+
+function renderGroups() {
+  const tournament = getSelectedTournament();
+  const category = getSelectedCategory();
+  const context = document.getElementById("group-context");
+  const groupList = document.getElementById("group-list");
+  const assignmentForm = document.getElementById("group-assignment-form");
+  const approvalButton = document.getElementById("approve-groups");
+  const approvalStatus = document.getElementById("group-approval-status");
+
+  if (!tournament || !category) {
+    context.textContent = "Select a category first.";
+    groupList.className = "empty-state";
+    groupList.textContent = "Configure groups after registering participants.";
+    assignmentForm.hidden = true;
+    approvalButton.disabled = true;
+    approvalStatus.textContent = "Groups not approved";
+    return;
+  }
+
+  context.textContent = `${tournament.name} / ${category.name}`;
+  const entrants = getCategoryEntrants(category);
+  const groups = Object.values(category.groups || {});
+  const approved = Boolean(category.groupConfig && category.groupConfig.approved);
+  const groupCountInput = document.getElementById("group-count");
+  groupCountInput.value = category.groupConfig?.groupCount || 2;
+  const suggestedGroupSize = Math.max(
+    1,
+    ...groups.map((group) => group.entrantIds.length),
+    Math.ceil(entrants.length / Number(groupCountInput.value))
+  );
+  const groupSize = category.groupConfig?.groupSize || suggestedGroupSize;
+  document.getElementById("group-size").value = groupSize;
+  document.getElementById("group-allocation-method").value = category.groupConfig?.allocationMethod || "manual";
+  approvalStatus.textContent = approved ? "Groups approved" : "Groups not approved";
+  approvalButton.disabled = approved || groups.length === 0;
+
+  if (groups.length === 0) {
+    groupList.className = "empty-state";
+    groupList.textContent = entrants.length
+      ? "No groups configured yet."
+      : category.type === "doubles"
+        ? "Create at least one doubles team first."
+        : "Register participants before configuring groups.";
+    assignmentForm.hidden = true;
+    return;
+  }
+
+  groupList.className = "";
+  groupList.innerHTML = groups.map((group) => {
+    const names = group.entrantIds
+      .map((id) => entrants.find((entrant) => entrant.id === id)?.name)
+      .filter(Boolean);
+    return `<article class="list-item"><h3>${escapeHtml(group.name)}</h3><p>${group.entrantIds.length} / ${groupSize} entrants</p><p>${names.length ? names.map(escapeHtml).join(", ") : "No participants assigned"}</p></article>`;
+  }).join("");
+
+  const method = category.groupConfig?.allocationMethod || "manual";
+  assignmentForm.hidden = approved;
+  if (!assignmentForm.hidden) {
+    document.getElementById("group-assignment-list").innerHTML = `
+      ${groups.map((group) => `
+        <label class="assignment-row">
+          <span>Group name</span>
+          <input type="text" maxlength="40" value="${escapeHtml(group.name)}" data-group-name="${escapeHtml(group.id)}" required>
+        </label>
+      `).join("")}
+      ${method === "manual" ? entrants.map((entrant) => {
+        const assignedGroup = groups.find((group) => group.entrantIds.includes(entrant.id));
+        return `
+          <label class="assignment-row">
+            <span>${escapeHtml(entrant.name)}</span>
+            <select data-entrant-id="${escapeHtml(entrant.id)}" required>
+              <option value="">Choose group</option>
+              ${groups.map((group) => `<option value="${escapeHtml(group.id)}" ${assignedGroup?.id === group.id ? "selected" : ""}>${escapeHtml(group.name)}</option>`).join("")}
+            </select>
+          </label>
+        `;
+      }).join("") : ""}
+    `;
+  }
+}
+
+document.getElementById("group-config-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const category = getSelectedCategory();
+  const errorElement = document.getElementById("group-error");
+  if (!category) {
+    errorElement.textContent = "Select a category first.";
+    return;
+  }
+
+  const entrants = getCategoryEntrants(category);
+  const groupCount = Number(document.getElementById("group-count").value);
+  const groupSize = Number(document.getElementById("group-size").value);
+  const method = document.getElementById("group-allocation-method").value;
+  const groupConfigurationError = TournamentModel.validateGroupConfiguration(
+    entrants.length,
+    groupCount,
+    groupSize
+  );
+  if (groupConfigurationError) {
+    errorElement.textContent = groupConfigurationError;
+    return;
+  }
+
+  const hasExistingSetup = Object.keys(category.groups || {}).length > 0
+    || Object.keys(category.fixtures || {}).length > 0
+    || Object.keys(category.matches || {}).length > 0
+    || category.groupConfig?.approved;
+  if (hasExistingSetup && !window.confirm("Regenerating groups will clear assignments, group fixtures and scores, and the playoff bracket and results. Continue?")) {
+    return;
+  }
+
+  category.matches = {};
+  category.fixtures = {};
+  category.playoffs = {};
+  category.champion = null;
+  category.groupConfig = {
+    groupCount,
+    groupSize,
+    allocationMethod: method,
+    approved: false
+  };
+  category.groups = {};
+  for (let index = 0; index < groupCount; index += 1) {
+    const group = {
+      id: `group_${index + 1}`,
+      name: index < 26 ? `Group ${String.fromCharCode(65 + index)}` : `Group ${index + 1}`,
+      entrantIds: []
+    };
+    category.groups[group.id] = group;
+  }
+
+  if (method === "automatic") {
+    const groups = Object.values(category.groups);
+    entrants.forEach((entrant, index) => {
+      groups[index % groups.length].entrantIds.push(entrant.id);
+    });
+  }
+  errorElement.textContent = "";
+  document.getElementById("group-assignment-error").textContent = "";
+  renderGroups();
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("group-assignment-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const category = getSelectedCategory();
+  const errorElement = document.getElementById("group-assignment-error");
+  if (!category || !category.groups) return;
+  if (category.groupConfig?.approved) {
+    errorElement.textContent = "Approved groups cannot be changed.";
+    return;
+  }
+
+  const groups = Object.values(category.groups);
+  const assignments = Array.from(document.querySelectorAll("#group-assignment-list select[data-entrant-id]"));
+  const selectedIds = assignments.map((select) => select.value);
+  const isManual = category.groupConfig?.allocationMethod === "manual";
+  if (isManual && (assignments.length !== getCategoryEntrants(category).length || selectedIds.some((id) => !id))) {
+    errorElement.textContent = "Assign every participant to a group.";
+    return;
+  }
+
+  const groupNames = Array.from(document.querySelectorAll("#group-assignment-list input[data-group-name]"));
+  const names = groupNames.map((input) => input.value.trim());
+  if (names.some((name) => !name) || new Set(names.map((name) => name.toLocaleLowerCase())).size !== names.length) {
+    errorElement.textContent = "Every group needs a unique name.";
+    return;
+  }
+  const candidateEntrants = new Map(groups.map((group) => [group.id, []]));
+  if (isManual) {
+    for (const select of assignments) {
+      if (!candidateEntrants.has(select.value)) {
+        errorElement.textContent = "Choose a valid group for each participant.";
+        return;
+      }
+      candidateEntrants.get(select.value).push(select.dataset.entrantId);
+    }
+  } else {
+    groups.forEach((group) => candidateEntrants.set(group.id, group.entrantIds.slice()));
+  }
+  if (groups.some((group) => candidateEntrants.get(group.id).length === 0)) {
+    errorElement.textContent = "Assign at least one participant to every group.";
+    return;
+  }
+  const groupSize = Number(category.groupConfig?.groupSize || document.getElementById("group-size").value);
+  const oversizedGroup = groups.find((group) => candidateEntrants.get(group.id).length > groupSize);
+  if (oversizedGroup) {
+    errorElement.textContent = `${oversizedGroup.name} exceeds the maximum of ${groupSize} entrants.`;
+    return;
+  }
+  category.groupConfig.groupSize = groupSize;
+  groupNames.forEach((input) => {
+    category.groups[input.dataset.groupName].name = input.value.trim();
+  });
+  groups.forEach((group) => {
+    group.entrantIds = candidateEntrants.get(group.id);
+  });
+  invalidateGroupApproval(category);
+  errorElement.textContent = "";
+  renderGroups();
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("approve-groups").addEventListener("click", () => {
+  const category = getSelectedCategory();
+  const errorElement = document.getElementById("group-error");
+  if (!category) return;
+  const entrants = getCategoryEntrants(category);
+  const groups = Object.values(category.groups || {});
+  const groupSize = Number(category.groupConfig.groupSize || document.getElementById("group-size").value);
+  const assignedIds = groups.flatMap((group) => group.entrantIds);
+  const assignmentComplete = entrants.length > 0
+    && assignedIds.length === entrants.length
+    && new Set(assignedIds).size === entrants.length
+    && entrants.every((entrant) => assignedIds.includes(entrant.id))
+    && groups.every((group) => group.entrantIds.length > 0
+      && group.entrantIds.length <= groupSize
+      && group.name.trim());
+
+  if (!assignmentComplete) {
+    errorElement.textContent = "Assign every participant to exactly one non-empty, named group within its configured size before approval.";
+    return;
+  }
+  category.groupConfig.groupSize = groupSize;
+  category.groupConfig.approved = true;
+  errorElement.textContent = "";
+  renderGroups();
+  renderFixtures();
+  renderPlayoffs();
+  saveV2State();
+});
+
+function renderGameScoreRows(match, scoring, firstName, secondName) {
+  const games = Array.isArray(match.games) ? match.games : [];
+  const result = TournamentModel.validateMatchGames(games, scoring);
+  const enteredGames = result.valid ? result.enteredGamesCount : games.length;
+  const currentGameInProgress = result.valid && result.lastGameInProgress;
+  const matchDecided = result.valid && result.winnerIndex !== null;
+
+  return `
+    <div class="game-score-list">
+      ${Array.from({ length: scoring.gamesPerMatch }, (_, index) => {
+        const game = games[index] || {};
+        const disabled = index > enteredGames
+          || (index === enteredGames && (currentGameInProgress || matchDecided));
+        return `
+          <div class="game-score-row">
+            <span>Game ${index + 1}</span>
+            <input type="number" min="0" step="1" data-game-index="${index}" data-game-side="1"
+              value="${escapeHtml(game.s1 ?? "")}" aria-label="Game ${index + 1} score for ${escapeHtml(firstName)}" ${disabled ? "disabled" : ""}>
+            <span>:</span>
+            <input type="number" min="0" step="1" data-game-index="${index}" data-game-side="2"
+              value="${escapeHtml(game.s2 ?? "")}" aria-label="Game ${index + 1} score for ${escapeHtml(secondName)}" ${disabled ? "disabled" : ""}>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+}
+
+function renderMatchSummary(match, scoring, firstName, secondName) {
+  const result = TournamentModel.getMatchResult(match, scoring);
+  if (!result.valid) return `<p class="match-summary">Saved score needs correction.</p>`;
+  const names = [firstName, secondName];
+  const status = result.winnerIndex !== null
+    ? `Match winner: ${names[result.winnerIndex]}`
+    : result.isDraw
+      ? "Match drawn"
+      : result.enteredGamesCount
+        ? "Match in progress"
+        : "Not started";
+  const gameWinners = result.gameWinners.map((winner, index) =>
+    winner === null ? `Game ${index + 1} in progress` : `Game ${index + 1}: ${names[winner]}`
+  );
+  return `
+    <p class="match-summary">${escapeHtml(status)} · Games ${result.gamesWon.join("-")} · Points ${result.pointsScored.join("-")}</p>
+    ${gameWinners.length ? `<p class="context-text">${gameWinners.map(escapeHtml).join(" | ")}</p>` : ""}
+  `;
+}
+
+function readGameScoreInputs(row, scoring) {
+  const games = Array.from({ length: scoring.gamesPerMatch }, (_, index) => ({
+    s1: row.querySelector(`[data-game-index="${index}"][data-game-side="1"]`).value.trim(),
+    s2: row.querySelector(`[data-game-index="${index}"][data-game-side="2"]`).value.trim()
+  }));
+  return TournamentModel.validateMatchGames(games, scoring);
+}
+
+function renderFixtures() {
+  const tournament = getSelectedTournament();
+  const category = getSelectedCategory();
+  const context = document.getElementById("fixture-context");
+  const container = document.getElementById("fixture-list");
+  const form = document.getElementById("fixture-config-form");
+
+  if (!tournament || !category) {
+    context.textContent = "Select a category first.";
+    container.className = "empty-state";
+    container.textContent = "Approve groups before generating fixtures.";
+    form.hidden = true;
+    return;
+  }
+
+  form.hidden = false;
+  context.textContent = `${tournament.name} / ${category.name}`;
+  const fixtures = category.fixtures;
+  const roundRobinTypeInput = document.getElementById("round-robin-type");
+  roundRobinTypeInput.value = fixtures?.roundRobinType || "single";
+  renderPartialFixtureOptions(category);
+  const matches = Object.values(category.matches || {});
+  const entrants = getCategoryEntrants(category);
+  const entrantNames = Object.fromEntries(entrants.map((entrant) => [entrant.id, entrant.name]));
+  const selectedTournament = getSelectedTournament();
+  const courtOptions = (courtId) => renderCourtOptions(selectedTournament, courtId);
+  const courtConflictIds = new Set(
+    TournamentModel.findCourtConflicts(v2Store).flatMap((conflict) => conflict.matchIds)
+  );
+
+  if (!fixtures || !fixtures.groups || Object.keys(fixtures.groups).length === 0) {
+    container.className = "empty-state";
+    container.textContent = category.groupConfig?.approved
+      ? "No fixtures generated yet."
+      : "Approve groups before generating fixtures.";
+    return;
+  }
+
+  const groupMap = category.groups || {};
+  const sections = Object.entries(fixtures.groups).map(([groupId, fixtureGroup]) => {
+    const group = groupMap[groupId];
+    if (!group) return "";
+    const groupMatches = matches.filter((match) => match.groupId === groupId);
+    const rounds = Array.from(new Set(groupMatches.map((match) => `${match.leg}:${match.round}`)))
+      .sort((left, right) => {
+        const [leftLeg, leftRound] = left.split(":").map(Number);
+        const [rightLeg, rightRound] = right.split(":").map(Number);
+        return leftLeg - rightLeg || leftRound - rightRound;
+      });
+    const roundMarkup = rounds.map((key) => {
+      const [leg, round] = key.split(":").map(Number);
+      const roundMatches = groupMatches.filter((match) => match.leg === leg && match.round === round);
+      const bye = fixtureGroup.byes.find((item) => item.leg === leg && item.round === round);
+      return `
+        <div class="fixture-round">
+          <h4>${fixtures.roundRobinType === "double" ? `Leg ${leg} · ` : ""}Round ${round}</h4>
+          ${roundMatches.map((match, index) => `
+            <div class="match-editor" data-match-id="${escapeHtml(match.id)}">
+              <h4>Match ${index + 1}: ${escapeHtml(entrantNames[match.t1] || "Unknown participant")} vs ${escapeHtml(entrantNames[match.t2] || "Unknown participant")}</h4>
+              <div class="match-fields">
+                <label>Time<input type="time" data-field="time" value="${escapeHtml(match.time || "")}"></label>
+                <label>Court<select data-field="court">${courtOptions(match.courtId)}</select></label>
+              </div>
+              ${courtConflictIds.has(match.id) ? `<p class="form-error">Court scheduling conflict: another match uses this court at an overlapping time.</p>` : ""}
+              ${renderGameScoreRows(match, category.scoring, entrantNames[match.t1] || "participant 1", entrantNames[match.t2] || "participant 2")}
+              ${renderMatchSummary(match, category.scoring, entrantNames[match.t1] || "participant 1", entrantNames[match.t2] || "participant 2")}
+              <button class="small-btn" type="button" data-match-action="save">Save match</button>
+              <p class="match-error" role="alert"></p>
+            </div>
+          `).join("")}
+          ${bye ? `<p class="context-text">Bye: ${escapeHtml(entrantNames[bye.entrantId] || "Unknown participant")}</p>` : ""}
+        </div>
+      `;
+    }).join("");
+    const byeOnly = fixtureGroup.byes.length && !rounds.length
+      ? fixtureGroup.byes.map((bye) => `<p class="context-text">Bye: ${escapeHtml(entrantNames[bye.entrantId] || "Unknown participant")}</p>`).join("")
+      : "";
+    return `<article class="list-item"><h3>${escapeHtml(group.name)}</h3>${roundMarkup || byeOnly || `<p class="context-text">No matches required.</p>`}</article>`;
+  });
+
+  container.className = "";
+  container.innerHTML = sections.join("");
+}
+
+function renderPartialFixtureOptions(category) {
+  const container = document.getElementById("partial-fixture-options");
+  const isPartial = document.getElementById("round-robin-type").value === "partial";
+  container.hidden = !isPartial;
+  if (!isPartial) return;
+
+  const previousValues = new Map(Array.from(
+    container.querySelectorAll("[data-matches-per-team]"),
+    (input) => [input.dataset.matchesPerTeam, input.value]
+  ));
+  container.innerHTML = Object.values(category.groups || {}).map((group) => {
+    const defaultCount = group.entrantIds.length > 1
+      ? Math.max(1, Math.min(
+        group.entrantIds.length - 1,
+        Math.floor((group.entrantIds.length - 1) / 2) + (group.entrantIds.length % 2 === 1 ? 1 : 0)
+      ))
+      : 0;
+    const savedCount = category.fixtures?.groups?.[group.id]?.matchesPerTeam;
+    const matchesPerTeam = previousValues.has(group.id)
+      ? previousValues.get(group.id)
+      : savedCount === undefined ? defaultCount : savedCount;
+    return `
+      <label>Matches per team in ${escapeHtml(group.name)} (${group.entrantIds.length} teams)
+        <input type="number" min="${group.entrantIds.length > 1 ? 1 : 0}" max="${Math.max(0, group.entrantIds.length - 1)}" step="1"
+          value="${escapeHtml(matchesPerTeam)}" data-matches-per-team="${escapeHtml(group.id)}" required>
+      </label>
+    `;
+  }).join("");
+}
+
+document.getElementById("round-robin-type").addEventListener("change", () => {
+  const category = getSelectedCategory();
+  if (category) renderPartialFixtureOptions(category);
+});
+
+document.getElementById("fixture-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-match-action='save']");
+  if (!button) return;
+  const row = button.closest(".match-editor");
+  const matchId = row.dataset.matchId;
+  const category = getSelectedCategory();
+  const match = category && category.matches[matchId];
+  if (!match) return;
+
+  const value = (field) => row.querySelector(`[data-field="${field}"]`).value.trim();
+  const scoreResult = readGameScoreInputs(row, category.scoring);
+  const errorElement = row.querySelector(".match-error");
+  if (!scoreResult.valid) {
+    errorElement.textContent = scoreResult.error;
+    return;
+  }
+
+  const scoreChanged = JSON.stringify(match.games || []) !== JSON.stringify(scoreResult.games);
+  if (scoreChanged && Object.keys(category.playoffs || {}).length
+      && !window.confirm("Changing a group-stage result will clear the current playoff bracket and its results. Continue?")) {
+    return;
+  }
+  if (scoreChanged) {
+    category.playoffs = {};
+    category.champion = null;
+  }
+  Object.assign(match, {
+    time: value("time"),
+    courtId: value("court"),
+    court: tournamentCourtName(getSelectedTournament(), value("court")),
+    games: scoreResult.games,
+    legacySingleGame: scoreChanged ? false : Boolean(match.legacySingleGame)
+  });
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("fixture-config-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const category = getSelectedCategory();
+  const errorElement = document.getElementById("fixture-error");
+  if (!category) {
+    errorElement.textContent = "Select a category first.";
+    return;
+  }
+  if (!category.groupConfig?.approved) {
+    errorElement.textContent = "Approve group assignments before generating fixtures.";
+    return;
+  }
+
+  const roundRobinType = document.getElementById("round-robin-type").value;
+  if (!["single", "double", "partial"].includes(roundRobinType)) {
+    errorElement.textContent = "Choose a valid round-robin format.";
+    return;
+  }
+
+  const fixtureGroups = {};
+  const matches = {};
+  const partialMatchCounts = new Map(Array.from(
+    document.querySelectorAll("[data-matches-per-team]"),
+    (input) => [input.dataset.matchesPerTeam, Number(input.value)]
+  ));
+  try {
+    Object.values(category.groups).forEach((group) => {
+      let schedule;
+      if (roundRobinType === "partial") {
+        const matchesPerTeam = partialMatchCounts.get(group.id);
+        if (matchesPerTeam === undefined) throw new Error(`Enter a match count for ${group.name}.`);
+        const configurationError = TournamentModel.validatePartialRoundRobinConfiguration(
+          group.entrantIds.length,
+          matchesPerTeam
+        );
+        if (configurationError) throw new Error(`${group.name}: ${configurationError}`);
+        schedule = TournamentModel.generatePartialRoundRobin(group, matchesPerTeam);
+      } else {
+        schedule = TournamentModel.generateRoundRobin(group, roundRobinType);
+      }
+      fixtureGroups[group.id] = {
+        rounds: schedule.rounds ?? (schedule.matches.length
+          ? Math.max(...schedule.matches.map((match) => match.round))
+          : schedule.byes.length),
+        byes: schedule.byes,
+        ...(roundRobinType === "partial"
+          ? { roundRobinType, matchesPerTeam: partialMatchCounts.get(group.id) }
+          : {})
+      };
+      schedule.matches.forEach((match) => {
+        const previousMatch = Object.values(category.matches || {}).find((existing) =>
+          existing.groupId === match.groupId
+          && existing.leg === match.leg
+          && [existing.t1, existing.t2].sort().join("|") === [match.t1, match.t2].sort().join("|")
+        );
+        matches[match.id] = match;
+        if (previousMatch) {
+          match.time = previousMatch.time || "";
+          match.courtId = previousMatch.courtId || "";
+          match.court = previousMatch.court || "";
+        }
+      });
+    });
+  } catch (error) {
+    errorElement.textContent = error.message;
+    return;
+  }
+
+  const hasExistingFixtures = Object.keys(category.fixtures || {}).length > 0
+    || Object.keys(category.matches || {}).length > 0;
+  const hasRecordedResults = Object.values(category.matches || {}).some((match) =>
+    (match.games || []).some((game) => String(game.s1 ?? "").trim() || String(game.s2 ?? "").trim())
+  );
+  if (hasExistingFixtures && !window.confirm(hasRecordedResults
+    ? "Generate a new draw? This will replace existing fixtures, clear recorded match results, and remove playoff results."
+    : "Replace the existing draw and schedule details, and remove the current playoff bracket and results?")) {
+    return;
+  }
+
+  category.fixtures = {
+    type: "round-robin",
+    roundRobinType,
+    groups: fixtureGroups
+  };
+  category.matches = matches;
+  category.playoffs = {};
+  category.champion = null;
+  errorElement.textContent = "";
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
+function renderStandings() {
+  const tournament = getSelectedTournament();
+  const category = getSelectedCategory();
+  const context = document.getElementById("standings-context");
+  const container = document.getElementById("standings-list");
+  const form = document.getElementById("scoring-form");
+  const championBanner = document.getElementById("league-champion-banner");
+
+  if (!tournament || !category) {
+    context.textContent = "Select a category first.";
+    container.className = "empty-state";
+    container.textContent = "Select a category to view standings.";
+    form.hidden = true;
+    championBanner.hidden = true;
+    return;
+  }
+
+  context.textContent = `${tournament.name} / ${category.name}`;
+  form.hidden = false;
+  document.getElementById("game-points-to-win").value = category.scoring.gamePointsToWin;
+  document.getElementById("games-per-match").value = category.scoring.gamesPerMatch;
+  document.getElementById("winning-margin").value = category.scoring.winningMargin;
+  document.getElementById("maximum-points").value = category.scoring.maxPoints ?? "";
+  document.getElementById("win-points").value = category.scoring.winPoints;
+  document.getElementById("draw-points").value = category.scoring.drawPoints;
+  document.getElementById("loss-points").value = category.scoring.lossPoints;
+  const leagueResult = TournamentModel.getLeagueResult(category);
+  const entrants = getCategoryEntrants(category);
+  championBanner.hidden = leagueResult.status === "not-ready";
+  const championText = leagueResult.status === "complete"
+    ? `League champion: ${entrants.find((entrant) => entrant.id === leagueResult.championId)?.name || "Unknown participant"}`
+    : leagueResult.status === "tied"
+      ? "League champion undecided: the top standings are tied on all configured tie-breakers."
+      : "League champion pending: complete every group-stage match.";
+  const leagueTie = leagueResult.standings
+    ? TournamentModel.getStandingsTieGroups(category)
+      .find((tie) => tie.entrantIds.includes(leagueResult.standings[0].id))
+    : null;
+  championBanner.innerHTML = `${escapeHtml(championText)}${leagueTie
+    ? renderTieResolutionForm("league", null, leagueTie)
+    : ""}`;
+  const tieBreakerOptions = [
+    ["matchPoints", "Match points"],
+    ["matchWins", "Match wins"],
+    ["gameDifference", "Game difference"],
+    ["pointDifference", "Point difference"],
+    ["pointsScored", "Points scored"]
+  ];
+  const tieBreakers = category.scoring.tieBreakers
+    || ["matchPoints", "matchWins", "gameDifference", "pointDifference", "pointsScored"];
+  tieBreakerOptions.forEach(([value, label], index) => {
+    const select = document.getElementById(`tie-breaker-${index + 1}`);
+    select.innerHTML = tieBreakerOptions.map(([optionValue, optionLabel]) =>
+      `<option value="${optionValue}">${optionLabel}</option>`
+    ).join("");
+    select.value = tieBreakers[index];
+  });
+  const groups = Object.values(category.groups || {});
+
+  if (!groups.length) {
+    container.className = "empty-state";
+    container.textContent = "Configure groups to view category standings.";
+    return;
+  }
+  container.className = "";
+  container.innerHTML = groups.map((group) => {
+    const standings = TournamentModel.calculateStandings(category, group);
+    const tieForms = TournamentModel.getStandingsTieGroups(category, group)
+      .map((tie) => renderTieResolutionForm("group", group, tie))
+      .join("");
+    return `
+      <section class="card standings-group">
+        <h3>${escapeHtml(group.name)}</h3>
+        <table>
+          <thead><tr><th>#</th><th style="text-align:left">Participant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>MP</th><th>GW</th><th>GL</th><th>GD</th><th>PF</th><th>PC</th><th>PD</th></tr></thead>
+          <tbody>
+            ${standings.map((entry, index) => `
+              <tr>
+                <td>${index + 1}</td>
+                <td class="team-cell">${escapeHtml(entry.name)}</td>
+                <td>${entry.played}</td><td>${entry.wins}</td><td>${entry.draws}</td><td>${entry.losses}</td>
+                <td>${entry.matchPoints}</td><td>${entry.gamesWon}</td><td>${entry.gamesLost}</td><td>${entry.gameDifference > 0 ? `+${entry.gameDifference}` : entry.gameDifference}</td>
+                <td>${entry.pointsFor}</td><td>${entry.pointsAgainst}</td><td>${entry.pointDifference > 0 ? `+${entry.pointDifference}` : entry.pointDifference}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+        ${tieForms}
+      </section>
+    `;
+  }).join("");
+}
+
+function renderTieResolutionForm(scope, group, tie) {
+  const selectedOrder = tie.order;
+  return `
+    <form class="tie-resolution-form" data-tie-resolution-form data-tie-scope="${scope}"
+      data-group-id="${escapeHtml(group ? group.id : "")}">
+      <h4>Manual tie resolution</h4>
+      <p class="context-text">Choose the ranking from highest to lowest.</p>
+      ${tie.entries.map((entry, index) => `
+        <label>Position ${index + 1}
+          <select data-tie-rank required>
+            ${tie.entries.map((option) => `
+              <option value="${escapeHtml(option.id)}" ${selectedOrder[index] === option.id ? "selected" : ""}>
+                ${escapeHtml(option.name)}
+              </option>
+            `).join("")}
+          </select>
+        </label>
+      `).join("")}
+      <button class="small-btn" type="submit">Save manual order</button>
+      <p class="form-error" data-tie-error role="alert"></p>
+    </form>
+  `;
+}
+
+document.getElementById("standings").addEventListener("submit", (event) => {
+  const form = event.target.closest("form[data-tie-resolution-form]");
+  if (!form) return;
+  event.preventDefault();
+
+  const category = getSelectedCategory();
+  const group = form.dataset.tieScope === "group" && category
+    ? category.groups[form.dataset.groupId]
+    : null;
+  const errorElement = form.querySelector("[data-tie-error]");
+  if (!category || (form.dataset.tieScope === "group" && !group)) {
+    errorElement.textContent = "The selected category or group is no longer available.";
+    return;
+  }
+  const order = Array.from(form.querySelectorAll("[data-tie-rank]"), (select) => select.value);
+  if (new Set(order).size !== order.length) {
+    errorElement.textContent = "Choose each tied participant exactly once.";
+    return;
+  }
+
+  const currentTie = TournamentModel.getStandingsTieGroups(category, group)
+    .find((tie) => tie.entrantIds.length === order.length
+      && tie.entrantIds.every((id) => order.includes(id)));
+  const orderChanged = !currentTie || !currentTie.resolved
+    || currentTie.order.some((id, index) => id !== order[index]);
+  const hasPlayoffBracket = Object.keys(category.playoffs?.matches || {}).length > 0;
+  if (group && hasPlayoffBracket && orderChanged
+      && !window.confirm("Changing a manual group ranking will clear the current playoff bracket and results. Continue?")) {
+    return;
+  }
+  if (!orderChanged) return;
+  try {
+    TournamentModel.setManualTieResolution(category, group, order);
+  } catch (error) {
+    errorElement.textContent = error.message;
+    return;
+  }
+  if (group && hasPlayoffBracket && orderChanged) {
+    category.playoffs = {};
+    category.champion = null;
+  }
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("scoring-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const category = getSelectedCategory();
+  const errorElement = document.getElementById("scoring-error");
+  if (!category) return;
+
+  const values = {
+    gamePointsToWin: Number(document.getElementById("game-points-to-win").value),
+    gamesPerMatch: Number(document.getElementById("games-per-match").value),
+    winningMargin: Number(document.getElementById("winning-margin").value),
+    maxPoints: document.getElementById("maximum-points").value.trim()
+      ? Number(document.getElementById("maximum-points").value)
+      : null,
+    winPoints: Number(document.getElementById("win-points").value),
+    drawPoints: Number(document.getElementById("draw-points").value),
+    lossPoints: Number(document.getElementById("loss-points").value),
+    tieBreakers: Array.from({ length: 5 }, (_, index) =>
+      document.getElementById(`tie-breaker-${index + 1}`).value
+    )
+  };
+  const validationError = TournamentModel.validateScoringConfig(values);
+  if (validationError) {
+    errorElement.textContent = validationError;
+    return;
+  }
+
+  const oldScoring = category.scoring;
+  const gameRulesChanged = ["gamePointsToWin", "gamesPerMatch", "winningMargin", "maxPoints"]
+    .some((key) => oldScoring[key] !== values[key]);
+  const defaultTieBreakers = ["matchPoints", "matchWins", "gameDifference", "pointDifference", "pointsScored"];
+  const oldTieBreakers = oldScoring.tieBreakers || defaultTieBreakers;
+  const matchPointsChanged = ["winPoints", "drawPoints", "lossPoints"]
+    .some((key) => oldScoring[key] !== values[key])
+    || JSON.stringify(oldTieBreakers) !== JSON.stringify(values.tieBreakers);
+  const hasSavedScores = Object.values(category.matches || {}).some((match) =>
+    (match.games || []).length > 0 || match.legacySingleGame
+  );
+  const hasPlayoffBracket = Object.keys(category.playoffs?.matches || {}).length > 0;
+  if (gameRulesChanged && hasSavedScores) {
+    if (!window.confirm("Changing game rules will clear group-stage scores and the current playoff bracket/results. Continue?")) return;
+    Object.values(category.matches).forEach((match) => {
+      match.games = [];
+      match.legacySingleGame = false;
+    });
+    category.playoffs = {};
+    category.champion = null;
+  } else if (hasPlayoffBracket && (gameRulesChanged || matchPointsChanged)) {
+    if (!window.confirm("Changing scoring rules will clear the current playoff bracket and its results. Continue?")) return;
+    category.playoffs = {};
+    category.champion = null;
+  }
+  category.scoring = values;
+  errorElement.textContent = "";
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
+function renderPlayoffs() {
+  const tournament = getSelectedTournament();
+  const category = getSelectedCategory();
+  const context = document.getElementById("playoff-context");
+  const form = document.getElementById("playoff-config-form");
+  const container = document.getElementById("playoff-list");
+  const championBanner = document.getElementById("champion-banner");
+
+  if (!tournament || !category) {
+    context.textContent = "Select a category first.";
+    form.hidden = true;
+    container.className = "empty-state";
+    container.textContent = "Complete group matches before qualifying players.";
+    championBanner.hidden = true;
+    document.getElementById("qualifier-total").textContent = "";
+    document.getElementById("playoff-format-error").textContent = "";
+    return;
+  }
+
+  form.hidden = false;
+  context.textContent = `${tournament.name} / ${category.name}`;
+  document.getElementById("qualifying-positions").value = category.qualification.qualifyingPositions;
+  document.getElementById("playoff-format").value = ["top-4", "semifinal", "quarterfinal"]
+    .includes(category.playoffFormat)
+    ? category.playoffFormat
+    : "single-elimination";
+  updateQualificationPreview();
+  const playoffs = category.playoffs;
+  if (!playoffs || !playoffs.matches || Object.keys(playoffs.matches).length === 0) {
+    container.className = "empty-state";
+    container.textContent = "Complete group matches before qualifying players.";
+    championBanner.hidden = true;
+    return;
+  }
+
+  const entrants = getCategoryEntrants(category);
+  const entrantNames = Object.fromEntries(entrants.map((entrant) => [entrant.id, entrant.name]));
+  const matches = Object.values(playoffs.matches).sort((left, right) => left.round - right.round || left.id.localeCompare(right.id));
+  const finalMatch = matches.reduce((last, match) => !last || match.round > last.round ? match : last, null);
+  const championId = TournamentModel.getPlayoffWinner(playoffs, finalMatch);
+  category.champion = championId;
+  championBanner.hidden = !championId;
+  championBanner.textContent = championId ? `Champion: ${entrantNames[championId] || "Unknown participant"}` : "";
+
+  const rounds = Array.from(new Set(matches.map((match) => match.round)));
+  const courtConflictIds = new Set(
+    TournamentModel.findCourtConflicts(v2Store).flatMap((conflict) => conflict.matchIds)
+  );
+  container.className = "";
+  container.innerHTML = rounds.map((round) => `
+    <section class="playoff-round">
+      <h3>${getPlayoffRoundHeading(playoffs.format, round, Math.max(...rounds))}</h3>
+      ${matches.filter((match) => match.round === round).map((match) => {
+        const firstId = TournamentModel.resolvePlayoffParticipant(playoffs, match.t1);
+        const secondId = TournamentModel.resolvePlayoffParticipant(playoffs, match.t2);
+        const firstName = firstId ? entrantNames[firstId] || "Unknown participant" : "TBD";
+        const secondName = secondId ? entrantNames[secondId] || "Unknown participant" : "TBD";
+        const isBye = (match.t1 === null && Boolean(secondId))
+          || (match.t2 === null && Boolean(firstId));
+        const isReady = Boolean(firstId && secondId && firstId !== secondId);
+        return `
+          <div class="match-editor" data-playoff-match-id="${escapeHtml(match.id)}">
+            <h4>${escapeHtml(match.title)}</h4>
+            ${isBye ? `<p class="context-text">${escapeHtml(firstId ? firstName : secondName)} receives a bye and advances.</p>` : ""}
+            <p class="fixture-match"><span>${escapeHtml(firstName)}</span><strong>vs</strong><span>${escapeHtml(secondName)}</span></p>
+            ${isReady ? `
+              <div class="match-fields">
+                <label>Time<input type="time" data-field="time" value="${escapeHtml(match.time || "")}"></label>
+                <label>Court<select data-field="court">${renderCourtOptions(tournament, match.courtId)}</select></label>
+              </div>
+              ${courtConflictIds.has(match.id) ? `<p class="form-error">Court scheduling conflict: another match uses this court at an overlapping time.</p>` : ""}
+              ${renderGameScoreRows(match, category.scoring, firstName, secondName)}
+              ${renderMatchSummary(match, category.scoring, firstName, secondName)}
+              <button class="small-btn" type="button" data-playoff-action="save">Save match</button>
+              <p class="match-error" role="alert"></p>
+            ` : ""}
+          </div>
+        `;
+      }).join("")}
+    </section>
+  `).join("");
+}
+
+function getPlayoffRoundHeading(format, round, finalRound) {
+  if (format === "top-4") return `Playoff stage ${round}`;
+  if (format === "semifinal") return round === 1 ? "Semifinals" : "Final";
+  if (format === "quarterfinal") {
+    return round === 1 ? "Quarterfinals" : round === 2 ? "Semifinals" : "Final";
+  }
+  return round === finalRound ? "Final round" : `Round ${round}`;
+}
+
+function renderDashboard() {
+  const tournament = getSelectedTournament();
+  const context = document.getElementById("dashboard-context");
+  const container = document.getElementById("dashboard-content");
+  const exportButton = document.getElementById("export-tournament-csv");
+  const errorElement = document.getElementById("dashboard-export-error");
+  errorElement.textContent = "";
+  if (!tournament) {
+    context.textContent = "Select a tournament first.";
+    container.className = "empty-state";
+    container.textContent = "Select a tournament to view its read-only dashboard.";
+    exportButton.disabled = true;
+    return;
+  }
+
+  exportButton.disabled = false;
+  context.textContent = [
+    tournament.name,
+    tournament.status,
+    formatDateRange(tournament),
+    tournament.description
+  ].filter(Boolean).join(" · ");
+  const categories = Object.values(tournament.categories || {});
+  if (!categories.length) {
+    container.className = "empty-state";
+    container.textContent = "This tournament has no categories yet.";
+    return;
+  }
+  container.className = "";
+  container.innerHTML = categories.map(renderDashboardCategory).join("");
+}
+
+function downloadTextFile(fileName, text, mimeType) {
+  const blob = new Blob([text], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+document.getElementById("export-backup").addEventListener("click", async () => {
+  const errorElement = document.getElementById("backup-error");
+  errorElement.textContent = "";
+  try {
+    const contents = await v2Repository.exportBackup();
+    downloadTextFile(
+      `badminton-tournament-manager-backup-${TournamentStorage.schemaVersion}.json`,
+      contents,
+      "application/json;charset=utf-8"
+    );
+  } catch (error) {
+    errorElement.textContent = `Backup export failed: ${error.message}`;
+  }
+});
+
+document.getElementById("import-backup-file").addEventListener("change", (event) => {
+  document.getElementById("import-backup").disabled = !event.currentTarget.files.length;
+  document.getElementById("backup-error").textContent = "";
+});
+
+let backupImportInProgress = false;
+document.getElementById("import-backup").addEventListener("click", async () => {
+  const fileInput = document.getElementById("import-backup-file");
+  const importButton = document.getElementById("import-backup");
+  const errorElement = document.getElementById("backup-error");
+  const file = fileInput.files[0];
+  if (!file || backupImportInProgress) return;
+
+  backupImportInProgress = true;
+  importButton.disabled = true;
+  errorElement.textContent = "";
+  try {
+    const backupText = await file.text();
+    TournamentStorage.parseBackup(backupText);
+    if (!window.confirm("This will replace every tournament currently saved on this device. Continue?")) {
+      return;
+    }
+    const imported = await persistImportedBackup(backupText);
+    if (!imported) return;
+    selectedTournamentId = null;
+    selectedCategoryId = null;
+    fileInput.value = "";
+    renderApplication();
+  } catch (error) {
+    errorElement.textContent = `Backup import failed: ${error.message} Existing data was not replaced.`;
+  } finally {
+    backupImportInProgress = false;
+    importButton.disabled = !fileInput.files.length;
+  }
+});
+
+document.getElementById("export-tournament-csv").addEventListener("click", () => {
+  const tournament = getSelectedTournament();
+  const errorElement = document.getElementById("dashboard-export-error");
+  if (!tournament) {
+    errorElement.textContent = "Select a tournament before exporting.";
+    return;
+  }
+  try {
+    const blob = new Blob([TournamentCsv.toCsv(tournament)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = TournamentCsv.fileName(tournament);
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch (error) {
+    errorElement.textContent = `CSV export failed: ${error.message}`;
+  }
+});
+
+function renderDashboardCategory(category) {
+  const entrants = getCategoryEntrants(category);
+  const entrantNames = Object.fromEntries(entrants.map((entrant) => [entrant.id, entrant.name]));
+  const groups = Object.values(category.groups || {});
+  const groupMatches = Object.values(category.matches || {});
+  const playoffMatches = Object.values(category.playoffs?.matches || {});
+  const champion = getDashboardChampion(category, entrants);
+  const standings = groups.map((group) => {
+    const rows = TournamentModel.calculateStandings(category, group);
+    return `
+      <section class="dashboard-section">
+        <h4>${escapeHtml(group.name)}</h4>
+        ${rows.length ? `
+          <div class="dashboard-table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>Entrant</th><th>MP</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>PD</th></tr></thead>
+              <tbody>${rows.map((entry, index) => `
+                <tr>
+                  <td>${index + 1}</td><td>${escapeHtml(entry.name)}</td><td>${entry.matchPoints}</td>
+                  <td>${entry.wins}</td><td>${entry.draws}</td><td>${entry.losses}</td>
+                  <td>${entry.gameDifference > 0 ? `+${entry.gameDifference}` : entry.gameDifference}</td>
+                  <td>${entry.pointDifference > 0 ? `+${entry.pointDifference}` : entry.pointDifference}</td>
+                </tr>
+              `).join("")}</tbody>
+            </table>
+          </div>
+        ` : `<p class="context-text">No registered entrants in this group.</p>`}
+      </section>
+    `;
+  }).join("");
+
+  const groupSchedule = groupMatches
+    .slice()
+    .sort((left, right) => left.groupId.localeCompare(right.groupId)
+      || left.leg - right.leg || left.round - right.round)
+    .map((match) => {
+      const group = category.groups[match.groupId];
+      const legLabel = category.fixtures?.roundRobinType === "double" ? ` · Leg ${match.leg}` : "";
+      return renderDashboardMatch(
+        match,
+        entrantNames[match.t1],
+        entrantNames[match.t2],
+        `${group ? group.name : "Group"} · Round ${match.round}${legLabel}`,
+        category.scoring
+      );
+    }).join("");
+  const playoffSchedule = playoffMatches
+    .slice()
+    .sort((left, right) => left.round - right.round || left.id.localeCompare(right.id))
+    .map((match) => renderDashboardMatch(
+      match,
+      entrantNames[TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t1)],
+      entrantNames[TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t2)],
+      match.title,
+      category.scoring
+    )).join("");
+  const schedule = `${groupSchedule}${playoffSchedule}`;
+
+  return `
+    <article class="card dashboard-category">
+      <div class="dashboard-category-heading">
+        <div><h3>${escapeHtml(category.name)}</h3><p>${category.type === "singles" ? "Singles" : "Doubles"} · ${entrants.length} entrants</p></div>
+        <p class="dashboard-champion">${escapeHtml(champion)}</p>
+      </div>
+      <div class="dashboard-grid">
+        <section>
+          <h4>Standings</h4>
+          ${standings || `<p class="context-text">Set up groups to publish standings.</p>`}
+        </section>
+        <section>
+          <h4>Schedule &amp; results</h4>
+          ${schedule
+            ? `<ol class="dashboard-match-list">${schedule}</ol>`
+            : `<p class="context-text">No fixtures scheduled yet.</p>`}
+        </section>
+      </div>
+    </article>
+  `;
+}
+
+function getDashboardChampion(category, entrants) {
+  const playoffMatches = Object.values(category.playoffs?.matches || {});
+  if (playoffMatches.length) {
+    const finalMatch = playoffMatches.reduce((latest, match) =>
+      !latest || match.round > latest.round ? match : latest, null
+    );
+    const championId = TournamentModel.getPlayoffWinner(category.playoffs, finalMatch);
+    if (championId) {
+      return `Playoff champion: ${entrants.find((entrant) => entrant.id === championId)?.name || "Unknown entrant"}`;
+    }
+    return "Playoffs in progress";
+  }
+
+  const result = TournamentModel.getLeagueResult(category);
+  if (result.status === "complete") {
+    return `League champion: ${entrants.find((entrant) => entrant.id === result.championId)?.name || "Unknown entrant"}`;
+  }
+  if (result.status === "tied") return "League champion undecided: standings are tied";
+  if (result.status === "incomplete") return "League champion pending: matches remain";
+  return "Champion not determined";
+}
+
+function renderDashboardMatch(match, firstName, secondName, label, scoring) {
+  const result = TournamentModel.getMatchResult(match, scoring);
+  const status = !result.valid
+    ? "Score needs correction"
+    : result.winnerIndex !== null
+      ? "Completed"
+      : result.isDraw
+        ? "Draw"
+        : result.enteredGamesCount
+          ? "In progress"
+          : "Scheduled";
+  const score = result.valid && result.enteredGamesCount
+    ? `Games ${result.gamesWon.join("-")} · Points ${result.pointsScored.join("-")}`
+    : "";
+  const details = [match.time, match.court].filter(Boolean).join(" · ");
+  return `
+    <li class="dashboard-match">
+      <div class="dashboard-match-heading"><strong>${escapeHtml(label)}</strong><span>${status}</span></div>
+      <p>${escapeHtml(firstName || "TBD")} vs ${escapeHtml(secondName || "TBD")}</p>
+      ${score ? `<p>${escapeHtml(score)}</p>` : ""}
+      ${details ? `<p class="context-text">${escapeHtml(details)}</p>` : ""}
+    </li>
+  `;
+}
+
+function updateQualificationPreview() {
+  const category = getSelectedCategory();
+  const totalElement = document.getElementById("qualifier-total");
+  const formatError = document.getElementById("playoff-format-error");
+  if (!category) {
+    totalElement.textContent = "";
+    formatError.textContent = "";
+    return;
+  }
+
+  const positions = Number(document.getElementById("qualifying-positions").value);
+  if (!Number.isInteger(positions) || positions < 1) {
+    totalElement.textContent = "Total qualifiers: —";
+    formatError.textContent = "Qualifying positions must be a positive whole number.";
+    return;
+  }
+  const qualifierCount = TournamentModel.calculateQualifierCount(
+    Object.values(category.groups || {}),
+    positions
+  );
+  totalElement.textContent = `Total qualifiers: ${qualifierCount}`;
+  formatError.textContent = TournamentModel.validatePlayoffQualifierCount(
+    document.getElementById("playoff-format").value,
+    qualifierCount
+  );
+}
+
+document.getElementById("playoff-config-form").addEventListener("input", updateQualificationPreview);
+document.getElementById("playoff-config-form").addEventListener("change", updateQualificationPreview);
+
+document.getElementById("playoff-config-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const category = getSelectedCategory();
+  const errorElement = document.getElementById("playoff-error");
+  if (!category) {
+    errorElement.textContent = "Select a category first.";
+    return;
+  }
+  if (!category.groupConfig?.approved || !category.fixtures?.groups) {
+    errorElement.textContent = "Approve groups and generate group-stage fixtures first.";
+    return;
+  }
+
+  const groups = Object.values(category.groups);
+  const matches = Object.values(category.matches || {});
+  const matchesByGroup = Object.fromEntries(groups.map((group) => [
+    group.id,
+    matches.filter((match) => match.groupId === group.id)
+  ]));
+  for (const group of groups) {
+    if (group.entrantIds.length > 1 && matchesByGroup[group.id].length === 0) {
+      errorElement.textContent = `Generate group-stage fixtures for ${group.name} first.`;
+      return;
+    }
+  }
+  if (matches.some((match) => {
+    const result = TournamentModel.getMatchResult(match, category.scoring);
+    return !result.valid || result.winnerIndex === null && !result.isDraw;
+  })) {
+    errorElement.textContent = "Enter a valid completed result for every group-stage match first.";
+    return;
+  }
+
+  const positions = Number(document.getElementById("qualifying-positions").value);
+  const format = document.getElementById("playoff-format").value;
+  if (!Number.isInteger(positions) || positions < 1) {
+    errorElement.textContent = "Qualifying positions must be a positive whole number.";
+    return;
+  }
+  const configuredQualifierCount = TournamentModel.calculateQualifierCount(groups, positions);
+  const formatError = TournamentModel.validatePlayoffQualifierCount(format, configuredQualifierCount);
+  if (formatError) {
+    document.getElementById("playoff-format-error").textContent = formatError;
+    return;
+  }
+  const rankedGroups = groups.map((group) => ({
+    group,
+    standings: TournamentModel.calculateStandings(category, group)
+  }));
+  for (const { group, standings } of rankedGroups) {
+    if (standings.length > positions) {
+      const cutoff = standings[positions - 1];
+      const next = standings[positions];
+      if (TournamentModel.compareRankCriteria(cutoff, next, category.scoring) === 0
+          && !TournamentModel.isManualTieResolved(category, group, cutoff.id, next.id)) {
+        errorElement.textContent = `The qualification cutoff is tied in ${group.name}; resolve the tie before generating playoffs.`;
+        return;
+      }
+    }
+  }
+
+  const qualifiers = [];
+  for (let position = 0; position < positions; position += 1) {
+    rankedGroups.forEach(({ standings }) => {
+      if (standings[position]) qualifiers.push(standings[position].id);
+    });
+  }
+  if (new Set(qualifiers).size !== qualifiers.length || qualifiers.length < 2) {
+    errorElement.textContent = "At least two unique qualifiers are required.";
+    return;
+  }
+  if (qualifiers.length !== configuredQualifierCount) {
+    errorElement.textContent = "The calculated qualifier count does not match the group standings. Refresh standings and try again.";
+    return;
+  }
+
+  const hasExistingPlayoffs = Object.keys(category.playoffs?.matches || {}).length > 0;
+  if (hasExistingPlayoffs && !window.confirm("Regenerating playoffs will replace the bracket and clear playoff scores. Continue?")) {
+    return;
+  }
+  try {
+    category.playoffs = TournamentModel.generatePlayoffBracket(qualifiers, format, category.scoring);
+  } catch (error) {
+    errorElement.textContent = error.message;
+    return;
+  }
+  category.qualification.qualifyingPositions = positions;
+  category.playoffFormat = format;
+  category.champion = null;
+  document.getElementById("playoff-format-error").textContent = "";
+  errorElement.textContent = "";
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("playoff-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-playoff-action='save']");
+  if (!button) return;
+  const row = button.closest(".match-editor");
+  const category = getSelectedCategory();
+  const playoffs = category && category.playoffs;
+  const match = playoffs && playoffs.matches[row.dataset.playoffMatchId];
+  if (!match) return;
+
+  const firstId = TournamentModel.resolvePlayoffParticipant(playoffs, match.t1);
+  const secondId = TournamentModel.resolvePlayoffParticipant(playoffs, match.t2);
+  const errorElement = row.querySelector(".match-error");
+  if (!firstId || !secondId || firstId === secondId) {
+    errorElement.textContent = "Both distinct participants must be determined before entering a score.";
+    return;
+  }
+  const value = (field) => row.querySelector(`[data-field="${field}"]`).value.trim();
+  const scoreResult = readGameScoreInputs(row, category.scoring);
+  if (!scoreResult.valid) {
+    errorElement.textContent = scoreResult.error;
+    return;
+  }
+
+  const scoreChanged = JSON.stringify(match.games || []) !== JSON.stringify(scoreResult.games);
+  if (scoreChanged) {
+    const dependents = TournamentModel.getPlayoffDependents(playoffs, match.id);
+    const hasDownstreamResults = dependents.some((id) => {
+      const dependent = playoffs.matches[id];
+      return (dependent.games || []).length > 0;
+    });
+    if (hasDownstreamResults && !window.confirm("Changing this result will clear scores from dependent playoff matches. Continue?")) {
+      return;
+    }
+    TournamentModel.clearPlayoffDependents(playoffs, match.id);
+  }
+  Object.assign(match, {
+    time: value("time"),
+    courtId: value("court"),
+    court: tournamentCourtName(getSelectedTournament(), value("court")),
+    games: scoreResult.games,
+    legacySingleGame: scoreChanged ? false : Boolean(match.legacySingleGame)
+  });
+  category.champion = null;
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("add-player").addEventListener("click", () => openPlayerForm());
+document.getElementById("cancel-player").addEventListener("click", closePlayerForm);
+
+document.getElementById("player-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const category = getSelectedCategory();
+  if (!category) return;
+  if (category.locked) {
+    document.getElementById("player-error").textContent = "Locked categories cannot accept player changes.";
+    return;
+  }
+  const id = document.getElementById("player-id").value;
+  if (!id && category.groupConfig?.approved) {
+    document.getElementById("player-error").textContent = "Reconfigure groups before adding participants.";
+    return;
+  }
+
+  const name = document.getElementById("player-name").value.trim();
+  if (!name) {
+    document.getElementById("player-error").textContent = "Player name is required.";
+    return;
+  }
+
+  const duplicate = Object.values(category.participants).some((player) =>
+    player.id !== id && player.name.toLocaleLowerCase() === name.toLocaleLowerCase()
+  );
+  if (duplicate) {
+    document.getElementById("player-error").textContent = "A player with this name is already registered.";
+    return;
+  }
+
+  if (id && category.participants[id]) {
+    category.participants[id].name = name;
+  } else {
+    const player = TournamentModel.createParticipant({ name });
+    category.participants[player.id] = player;
+    addEntrantToGroups(category, player.id);
+  }
+  closePlayerForm();
+  renderParticipants();
+  renderGroups();
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("player-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-player-action]");
+  if (!button) return;
+  const category = getSelectedCategory();
+  if (!category) return;
+  const player = category.participants[button.dataset.playerId];
+  if (!player) return;
+  if (category.locked) return;
+  if (category.groupConfig?.approved && button.dataset.playerAction === "remove") {
+    document.getElementById("player-error").textContent = "Reconfigure groups before removing participants.";
+    return;
+  }
+
+  if (button.dataset.playerAction === "edit") {
+    openPlayerForm(player);
+  } else if (window.confirm(`Remove ${player.name}?`)) {
+    const usedByTeam = Object.values(category.teams).some((team) =>
+      team.playerIds.includes(player.id)
+    );
+    if (usedByTeam) {
+      window.alert("Remove the player's team before removing this player.");
+      return;
+    }
+    delete category.participants[player.id];
+    removeEntrantFromGroups(category, player.id);
+    renderParticipants();
+    renderGroups();
+    renderFixtures();
+    renderStandings();
+    renderPlayoffs();
+    saveV2State();
+  }
+});
+
+function openTeamForm(team = null) {
+  const category = getSelectedCategory();
+  if (!category || category.type !== "doubles") return;
+  if (category.locked) {
+    document.getElementById("team-error").textContent = "Locked categories cannot accept team changes.";
+    return;
+  }
+  if (!team && category.groupConfig?.approved) {
+    document.getElementById("team-error").textContent = "Reconfigure groups before adding teams.";
+    return;
+  }
+  if (Object.keys(category.participants).length < 2) {
+    document.getElementById("team-error").textContent = "Register at least two players first.";
+    document.getElementById("team-form").hidden = false;
+    return;
+  }
+  renderPlayerOptions(team ? team.playerIds[0] : "");
+  document.getElementById("team-form").hidden = false;
+  document.getElementById("team-error").textContent = "";
+  document.getElementById("team-id").value = team ? team.id : "";
+  document.getElementById("team-name").value = team ? team.name : "";
+  document.getElementById("team-player-1").value = team ? team.playerIds[0] : "";
+  document.getElementById("team-player-2").value = team ? team.playerIds[1] : "";
+  document.getElementById("team-name").focus();
+}
+
+function closeTeamForm() {
+  document.getElementById("team-form").reset();
+  document.getElementById("team-form").hidden = true;
+  document.getElementById("team-error").textContent = "";
+}
+
+function renderTeams() {
+  const category = getSelectedCategory();
+  const container = document.getElementById("team-list");
+  if (!category || category.type !== "doubles") return;
+  const teams = Object.values(category.teams);
+  if (teams.length === 0) {
+    container.className = "empty-state";
+    container.textContent = "No teams configured yet.";
+    return;
+  }
+  container.className = "";
+  container.innerHTML = teams.map((team) => {
+    const names = team.playerIds.map((id) => category.participants[id]?.name).filter(Boolean);
+    return `
+      <article class="list-item">
+        <h3>${escapeHtml(team.name)}</h3>
+        <p>${escapeHtml(names.join(" & "))}</p>
+        <div class="list-actions">
+          <button class="small-btn" type="button" data-team-action="edit" data-team-id="${escapeHtml(team.id)}">Edit</button>
+          <button class="small-btn" type="button" data-team-action="remove" data-team-id="${escapeHtml(team.id)}">Remove</button>
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+document.getElementById("add-team").addEventListener("click", () => openTeamForm());
+document.getElementById("cancel-team").addEventListener("click", closeTeamForm);
+
+document.getElementById("team-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const category = getSelectedCategory();
+  if (!category || category.locked) return;
+
+  const id = document.getElementById("team-id").value;
+  const name = document.getElementById("team-name").value.trim();
+  const player1 = document.getElementById("team-player-1").value;
+  const player2 = document.getElementById("team-player-2").value;
+  const errorElement = document.getElementById("team-error");
+
+  if (!name) {
+    errorElement.textContent = "Team name is required.";
+    return;
+  }
+  if (!player1 || !player2 || player1 === player2) {
+    errorElement.textContent = "Choose two different players.";
+    return;
+  }
+  const playerIds = [player1, player2];
+  const usedByOtherTeam = Object.values(category.teams).some((team) =>
+    team.id !== id && team.playerIds.some((playerId) => playerIds.includes(playerId))
+  );
+  if (usedByOtherTeam) {
+    errorElement.textContent = "A player can belong to only one team in this category.";
+    return;
+  }
+
+  if (id && category.teams[id]) {
+    Object.assign(category.teams[id], { name, playerIds });
+  } else {
+    const team = TournamentModel.createTeam({ name, playerIds });
+    category.teams[team.id] = team;
+    addEntrantToGroups(category, team.id);
+  }
+  closeTeamForm();
+  renderParticipants();
+  renderGroups();
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
+document.getElementById("team-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-team-action]");
+  if (!button) return;
+  const category = getSelectedCategory();
+  if (!category || category.locked) return;
+  const team = category.teams[button.dataset.teamId];
+  if (!team) return;
+  if (category.groupConfig?.approved && button.dataset.teamAction === "remove") {
+    document.getElementById("team-error").textContent = "Reconfigure groups before removing teams.";
+    return;
+  }
+  if (button.dataset.teamAction === "edit") {
+    openTeamForm(team);
+  } else if (window.confirm(`Remove ${team.name}?`)) {
+    delete category.teams[button.dataset.teamId];
+    removeEntrantFromGroups(category, team.id);
+    renderParticipants();
+    renderGroups();
+    renderFixtures();
+    renderStandings();
+    renderPlayoffs();
+    saveV2State();
+  }
+});
+
+let firebaseAuth = null;
+function renderFirebaseIdentity(user) {
+  const status = document.getElementById("auth-status");
+  const signInButton = document.getElementById("google-sign-in");
+  const signOutButton = document.getElementById("google-sign-out");
+  const identity = document.getElementById("auth-identity");
+  document.getElementById("auth-error").textContent = "";
+
+  if (!user) {
+    identity.hidden = true;
+    identity.textContent = "";
+    signInButton.hidden = false;
+    signOutButton.hidden = true;
+    status.textContent = "Not signed in. Organizer authorization is not configured; tournament data remains local.";
+    return;
+  }
+
+  signInButton.hidden = true;
+  signOutButton.hidden = false;
+  const email = user.email || "No email provided";
+  const verifiedLabel = user.emailVerified === true ? "Verified email" : "Email not verified";
+  identity.textContent = `${verifiedLabel}: ${email} | Firebase UID: ${user.uid}`;
+  identity.hidden = false;
+  status.textContent = "Signed in using authentication-only bootstrap. Organizer authorization is not configured; tournament data remains local.";
+}
+
+async function initializeFirebaseAuthentication() {
+  const config = window.V2_FIREBASE_CONFIG;
+  const signInButton = document.getElementById("google-sign-in");
+  const status = document.getElementById("auth-status");
+  if (!config) {
+    status.textContent = "Firebase configuration is missing. LocalStorage remains active.";
+    return;
+  }
+
+  if (config.authBootstrapEnabled !== true || config.enabled === true) {
+    status.textContent = "Authentication-only bootstrap mode is disabled. LocalStorage remains active.";
+    return;
+  }
+  const missing = window.TournamentFirebase.getMissingAuthenticationConfiguration(config);
+  if (missing.length) {
+    status.textContent = "Firebase Authentication cannot initialize because the Web App config is incomplete. LocalStorage remains active.";
+    document.getElementById("auth-error").textContent = `Missing configuration: ${missing.join(", ")}.`;
+    return;
+  }
+
+  try {
+    firebaseAuth = await window.TournamentFirebase.initializeAuthenticationOnly(config);
+    signInButton.disabled = false;
+    firebaseAuth.onAuthStateChanged(
+      (user) => renderFirebaseIdentity(user),
+      (error) => {
+        signInButton.disabled = true;
+        document.getElementById("auth-error").textContent =
+          `Unable to monitor Firebase sign-in state: ${error.message}`;
+      }
+    );
+    status.textContent = "Google Authentication is initialized in bootstrap mode. Organizer authorization is not configured; LocalStorage remains active.";
+  } catch (error) {
+    status.textContent = "Firebase Authentication could not be initialized. LocalStorage remains active.";
+    document.getElementById("auth-error").textContent = error.message;
+  }
+}
+
+document.getElementById("google-sign-in").addEventListener("click", async (event) => {
+  if (!firebaseAuth) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  document.getElementById("auth-error").textContent = "";
+  try {
+    const credential = await firebaseAuth.signIn();
+    renderFirebaseIdentity(credential.user);
+  } catch (error) {
+    document.getElementById("auth-error").textContent = `Google sign-in failed: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById("google-sign-out").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await firebaseAuth.signOut();
+    renderFirebaseIdentity(null);
+  } catch (error) {
+    document.getElementById("auth-error").textContent = `Sign-out failed: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+initializeFirebaseAuthentication();
+loadApplicationState();

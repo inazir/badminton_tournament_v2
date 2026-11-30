@@ -1,0 +1,321 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Badminton Tournament Manager V2</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="v2-header">
+    <h1>Badminton Tournament Manager</h1>
+    <p>Version 2</p>
+  </header>
+
+  <div class="status-bar v2-status" role="status">
+    <span class="status-dot"></span>
+    <span id="sync-status">Loading local tournament data…</span>
+  </div>
+
+  <nav class="v2-nav" aria-label="Main navigation">
+    <button type="button" data-tab="dashboard">Public view</button>
+    <button class="active" type="button" data-tab="tournaments">Tournaments</button>
+    <button type="button" data-tab="categories">Categories</button>
+    <button type="button" data-tab="participants">Players &amp; Teams</button>
+    <button type="button" data-tab="groups">Groups</button>
+    <button type="button" data-tab="fixtures">Fixtures</button>
+    <button type="button" data-tab="standings">Standings</button>
+    <button type="button" data-tab="playoffs">Playoffs</button>
+  </nav>
+
+  <main>
+    <section id="dashboard" class="tab-content">
+      <div class="card">
+        <div class="section-heading">
+          <h2>Public tournament view</h2>
+          <button id="export-tournament-csv" class="primary-btn" type="button" disabled>Export CSV</button>
+        </div>
+        <p class="context-text">Read-only overview for this device. This view is not publicly hosted or shared online.</p>
+        <p id="dashboard-context" class="context-text">Select a tournament first.</p>
+        <p id="dashboard-export-error" class="form-error" role="alert"></p>
+      </div>
+      <div id="dashboard-content" class="dashboard-content"></div>
+    </section>
+
+    <section id="tournaments" class="tab-content active">
+      <div class="card">
+        <div class="section-heading">
+          <h2>Tournaments</h2>
+          <button id="new-tournament" class="primary-btn" type="button">New tournament</button>
+        </div>
+        <form id="tournament-form" class="entity-form" hidden>
+          <input id="tournament-id" type="hidden">
+          <label>Name<input id="tournament-name" type="text" required maxlength="100"></label>
+          <div class="form-row">
+            <label>Start date<input id="tournament-start" type="date"></label>
+            <label>End date<input id="tournament-end" type="date"></label>
+          </div>
+          <label>Status
+            <select id="tournament-status">
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+              <option value="completed">Completed</option>
+              <option value="archived">Archived</option>
+            </select>
+          </label>
+          <label>Description<textarea id="tournament-description" rows="3" maxlength="500"></textarea></label>
+          <p id="tournament-error" class="form-error" role="alert"></p>
+          <div class="form-actions">
+            <button id="save-tournament" class="primary-btn" type="submit">Save tournament</button>
+            <button id="cancel-tournament" class="secondary-btn" type="button">Cancel</button>
+          </div>
+        </form>
+        <div id="tournament-list" class="empty-state">No tournaments configured yet.</div>
+        <div id="court-management" class="court-management" hidden>
+          <div class="section-heading">
+            <h3>Courts</h3>
+          </div>
+          <form id="court-form" class="entity-form">
+            <input id="court-id" type="hidden">
+            <label>Court name<input id="court-name" type="text" required maxlength="40" placeholder="Court 1"></label>
+            <p id="court-error" class="form-error" role="alert"></p>
+            <div class="form-actions">
+              <button id="save-court" class="primary-btn" type="submit">Add court</button>
+              <button id="cancel-court" class="secondary-btn" type="button" hidden>Cancel</button>
+            </div>
+          </form>
+          <div id="court-list" class="empty-state">No courts configured.</div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Local data backup</h2>
+        <p class="context-text">Export or restore all tournaments and categories on this device. Import replaces all current V2 data.</p>
+        <div class="backup-actions">
+          <button id="export-backup" class="primary-btn" type="button">Export JSON backup</button>
+          <label class="backup-file-label">Choose backup file
+            <input id="import-backup-file" type="file" accept=".json,application/json">
+          </label>
+          <button id="import-backup" class="secondary-btn" type="button" disabled>Validate and replace data</button>
+        </div>
+        <p id="backup-error" class="form-error" role="alert"></p>
+      </div>
+      <div class="card">
+        <div class="section-heading">
+          <h2>Organizer access</h2>
+          <div class="form-actions">
+            <button id="google-sign-in" class="primary-btn" type="button" disabled>Sign in with Google</button>
+            <button id="google-sign-out" class="secondary-btn" type="button" hidden>Sign out</button>
+          </div>
+        </div>
+        <p id="auth-status" class="context-text" role="status">Firebase Authentication is not configured. LocalStorage remains active.</p>
+        <p id="auth-identity" class="context-text" hidden></p>
+        <p id="auth-error" class="form-error" role="alert"></p>
+        <p class="context-text">Temporary authentication-only mode. Organizer authorization is not configured; tournament data remains stored locally on this device.</p>
+      </div>
+      <section id="organizer-management" class="card" hidden>
+        <h2>Organizer Management</h2>
+        <p id="primary-owner-label" class="context-text">Primary Owner: iqbalnazirsumon@gmail.com (permanent)</p>
+        <form id="organizer-form" class="entity-form">
+          <label>Google account email
+            <input id="organizer-email" type="email" required autocomplete="off" maxlength="254" disabled>
+          </label>
+          <p id="organizer-error" class="form-error" role="alert"></p>
+          <div class="form-actions">
+            <button id="add-organizer" class="primary-btn" type="submit" disabled>Add organizer</button>
+          </div>
+        </form>
+        <div id="organizer-list" class="empty-state">Organizer list is unavailable until Firebase is configured.</div>
+      </section>
+    </section>
+
+    <section id="categories" class="tab-content">
+      <div class="card">
+        <div class="section-heading">
+          <h2>Categories</h2>
+          <button id="new-category" class="primary-btn" type="button">New category</button>
+        </div>
+        <p id="category-context" class="context-text">Select a tournament first.</p>
+        <form id="category-form" class="entity-form" hidden>
+          <input id="category-id" type="hidden">
+          <label>Category name<input id="category-name" type="text" required maxlength="100"></label>
+          <label>Participant type
+            <select id="category-type">
+              <option value="doubles">Doubles</option>
+              <option value="singles">Singles</option>
+            </select>
+          </label>
+          <p id="category-error" class="form-error" role="alert"></p>
+          <div class="form-actions">
+            <button id="save-category" class="primary-btn" type="submit">Save category</button>
+            <button id="cancel-category" class="secondary-btn" type="button">Cancel</button>
+          </div>
+        </form>
+        <div id="category-list" class="empty-state">Select a tournament first.</div>
+      </div>
+    </section>
+
+    <section id="participants" class="tab-content">
+      <div class="card">
+        <div class="section-heading">
+          <h2>Players</h2>
+          <button id="add-player" class="primary-btn" type="button">Add player</button>
+        </div>
+        <p id="participant-context" class="context-text">Select a category first.</p>
+        <form id="player-form" class="entity-form" hidden>
+          <input id="player-id" type="hidden">
+          <label>Player name<input id="player-name" type="text" required maxlength="100"></label>
+          <p id="player-error" class="form-error" role="alert"></p>
+          <div class="form-actions">
+            <button class="primary-btn" type="submit">Save player</button>
+            <button id="cancel-player" class="secondary-btn" type="button">Cancel</button>
+          </div>
+        </form>
+        <div id="player-list" class="empty-state">Select a category first.</div>
+      </div>
+
+      <div id="team-management" class="card" hidden>
+        <div class="section-heading">
+          <h2>Teams</h2>
+          <button id="add-team" class="primary-btn" type="button">Create team</button>
+        </div>
+        <form id="team-form" class="entity-form" hidden>
+          <input id="team-id" type="hidden">
+          <label>Team name<input id="team-name" type="text" required maxlength="100"></label>
+          <label>Player 1
+            <select id="team-player-1"></select>
+          </label>
+          <label>Player 2
+            <select id="team-player-2"></select>
+          </label>
+          <p id="team-error" class="form-error" role="alert"></p>
+          <div class="form-actions">
+            <button class="primary-btn" type="submit">Save team</button>
+            <button id="cancel-team" class="secondary-btn" type="button">Cancel</button>
+          </div>
+        </form>
+        <div id="team-list" class="empty-state">No teams configured yet.</div>
+      </div>
+    </section>
+
+    <section id="groups" class="tab-content">
+      <div class="card">
+        <h2>Group setup</h2>
+        <p id="group-context" class="context-text">Select a category first.</p>
+        <form id="group-config-form" class="entity-form">
+          <label>Number of groups
+            <input id="group-count" type="number" min="1" step="1" value="2" required>
+          </label>
+          <label>Maximum entrants per group
+            <input id="group-size" type="number" min="1" step="1" value="1" required>
+          </label>
+          <label>Allocation method
+            <select id="group-allocation-method">
+              <option value="manual">Manual</option>
+              <option value="automatic">Automatic (balanced)</option>
+            </select>
+          </label>
+          <p id="group-error" class="form-error" role="alert"></p>
+          <button class="primary-btn" type="submit">Create groups</button>
+        </form>
+        <form id="group-assignment-form" class="entity-form" hidden>
+          <h3>Assign participants</h3>
+          <div id="group-assignment-list"></div>
+          <p id="group-assignment-error" class="form-error" role="alert"></p>
+          <button class="primary-btn" type="submit">Save assignments</button>
+        </form>
+        <div id="group-list" class="empty-state">Configure groups after registering participants.</div>
+        <div class="form-actions">
+          <button id="approve-groups" class="primary-btn" type="button" disabled>Approve groups</button>
+          <span id="group-approval-status" class="context-text">Groups not approved</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="fixtures" class="tab-content">
+      <div class="card">
+        <h2>Round-robin fixtures</h2>
+        <p id="fixture-context" class="context-text">Select a category first.</p>
+        <form id="fixture-config-form" class="entity-form">
+          <label>Format
+            <select id="round-robin-type">
+              <option value="single">Single round-robin</option>
+              <option value="double">Double round-robin</option>
+              <option value="partial">Partial round-robin (random opponents)</option>
+            </select>
+          </label>
+          <div id="partial-fixture-options" hidden></div>
+          <p id="fixture-error" class="form-error" role="alert"></p>
+          <button class="primary-btn" type="submit">Generate fixtures</button>
+        </form>
+        <div id="fixture-list" class="empty-state">Approve groups before generating fixtures.</div>
+      </div>
+    </section>
+
+    <section id="standings" class="tab-content">
+      <div class="card">
+        <h2>Scoring configuration</h2>
+        <p id="standings-context" class="context-text">Select a category first.</p>
+        <form id="scoring-form" class="entity-form">
+          <label>Points to win a game<input id="game-points-to-win" type="number" min="1" step="1" required></label>
+          <label>Games per match
+            <select id="games-per-match">
+              <option value="1">1 game</option>
+              <option value="3">Best of 3</option>
+              <option value="5">Best of 5</option>
+              <option value="7">Best of 7</option>
+            </select>
+          </label>
+          <label>Winning margin<input id="winning-margin" type="number" min="0" step="1" required></label>
+          <label>Maximum points (optional)<input id="maximum-points" type="number" min="1" step="1" placeholder="No cap"></label>
+          <label>Points for a win<input id="win-points" type="number" min="0" step="1" required></label>
+          <label>Points for a draw<input id="draw-points" type="number" min="0" step="1" required></label>
+          <label>Points for a loss<input id="loss-points" type="number" min="0" step="1" required></label>
+          <label>Tie-break priority 1<select id="tie-breaker-1"></select></label>
+          <label>Tie-break priority 2<select id="tie-breaker-2"></select></label>
+          <label>Tie-break priority 3<select id="tie-breaker-3"></select></label>
+          <label>Tie-break priority 4<select id="tie-breaker-4"></select></label>
+          <label>Tie-break priority 5<select id="tie-breaker-5"></select></label>
+          <p id="scoring-error" class="form-error" role="alert"></p>
+          <button class="primary-btn" type="submit">Save scoring</button>
+        </form>
+      </div>
+      <div id="league-champion-banner" class="champion-banner" role="status" hidden></div>
+      <div id="standings-list"></div>
+    </section>
+
+    <section id="playoffs" class="tab-content">
+      <div class="card">
+        <h2>Qualification &amp; playoffs</h2>
+        <p id="playoff-context" class="context-text">Select a category first.</p>
+        <form id="playoff-config-form" class="entity-form">
+          <label>Qualifiers from each group
+            <input id="qualifying-positions" type="number" min="1" step="1" value="2" required>
+          </label>
+          <label>Playoff format
+            <select id="playoff-format">
+              <option value="single-elimination">Single elimination</option>
+              <option value="semifinal">Semifinals (4 qualifiers)</option>
+              <option value="quarterfinal">Quarterfinals (8 qualifiers)</option>
+              <option value="top-4">Top-four playoff</option>
+            </select>
+          </label>
+          <p id="qualifier-total" class="context-text" aria-live="polite"></p>
+          <p id="playoff-format-error" class="form-error" role="alert"></p>
+          <p id="playoff-error" class="form-error" role="alert"></p>
+          <button class="primary-btn" type="submit">Generate playoffs</button>
+        </form>
+        <div id="champion-banner" class="champion-banner" hidden></div>
+        <div id="playoff-list" class="empty-state">Complete group matches before qualifying players.</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="v2-storage.js"></script>
+  <script src="v2-model.js"></script>
+  <script src="v2-repository.js"></script>
+  <script src="v2-export.js"></script>
+  <script src="firebase-config.js"></script>
+  <script src="v2-firebase.js"></script>
+  <script src="v2-app.js"></script>
+</body>
+</html>

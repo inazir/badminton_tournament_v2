@@ -1,0 +1,435 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+const context = vm.createContext({ window: {} });
+const model = vm.runInContext(
+  `${fs.readFileSync(path.join(root, "v2-model.js"), "utf8")}\nTournamentModel;`,
+  context
+);
+const storage = vm.runInContext(
+  `${fs.readFileSync(path.join(root, "v2-storage.js"), "utf8")}\nTournamentStorage;`,
+  context
+);
+const repositoryApi = vm.runInContext(
+  `${fs.readFileSync(path.join(root, "v2-repository.js"), "utf8")}\nTournamentRepository;`,
+  context
+);
+
+function createValidStore() {
+  const tournament = model.createTournament({ id: "tournament-a", name: "Local Open" });
+  const category = model.createCategory({ id: "category-a", name: "Singles", type: "singles" });
+  category.participants = {
+    a: { id: "a", name: "Player A" },
+    b: { id: "b", name: "Player B" }
+  };
+  category.groups = {
+    "group-a": { id: "group-a", name: "Group A", entrantIds: ["a", "b"] }
+  };
+  category.groupConfig = {
+    groupCount: 1,
+    allocationMethod: "manual",
+    roundRobinType: "single",
+    approved: true
+  };
+  category.fixtures = {
+    type: "round-robin",
+    roundRobinType: "single",
+    groups: { "group-a": { rounds: 1, byes: [] } }
+  };
+  category.matches = {
+    "match-a": {
+      id: "match-a",
+      groupId: "group-a",
+      leg: 1,
+      round: 1,
+      t1: "a",
+      t2: "b",
+      games: []
+    }
+  };
+  category.playoffFormat = "single-elimination";
+  category.playoffs = model.generatePlayoffBracket(["a", "b"], "single-elimination", category.scoring);
+
+  const doubles = model.createCategory({ id: "category-b", name: "Doubles", type: "doubles" });
+  doubles.participants = {
+    p1: { id: "p1", name: "Player 1" },
+    p2: { id: "p2", name: "Player 2" },
+    p3: { id: "p3", name: "Player 3" },
+    p4: { id: "p4", name: "Player 4" }
+  };
+  doubles.teams = {
+    "team-a": { id: "team-a", name: "Team A", playerIds: ["p1", "p2"] },
+    "team-b": { id: "team-b", name: "Team B", playerIds: ["p3", "p4"] }
+  };
+  doubles.groups = {
+    "group-b": { id: "group-b", name: "Group B", entrantIds: ["team-a", "team-b"] }
+  };
+  doubles.groupConfig = {
+    groupCount: 1,
+    allocationMethod: "manual",
+    roundRobinType: "single",
+    approved: true
+  };
+  doubles.fixtures = {
+    type: "round-robin",
+    roundRobinType: "single",
+    groups: { "group-b": { rounds: 1, byes: [] } }
+  };
+  doubles.matches = {
+    "match-b": {
+      id: "match-b",
+      groupId: "group-b",
+      leg: 1,
+      round: 1,
+      t1: "team-a",
+      t2: "team-b",
+      games: [{ s1: "21", s2: "18" }]
+    }
+  };
+  doubles.playoffFormat = "single-elimination";
+  doubles.playoffs = model.generatePlayoffBracket(
+    ["team-a", "team-b"],
+    "single-elimination",
+    doubles.scoring
+  );
+  tournament.categories[doubles.id] = doubles;
+  tournament.categories[category.id] = category;
+  const store = model.createStore();
+  store.tournaments[tournament.id] = tournament;
+  return store;
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function createMemoryStorage(initialValue = null, options = {}) {
+  const values = new Map(initialValue === null ? [] : [[storage.storageKey, initialValue]]);
+  let setCalls = 0;
+  return {
+    getItem(key) {
+      if (options.failGet) throw new Error("storage read failed");
+      return values.has(key) ? values.get(key) : null;
+    },
+    setItem(key, value) {
+      setCalls += 1;
+      if (options.failSet) throw new Error("storage write failed");
+      values.set(key, value);
+    },
+    get value() {
+      return values.get(storage.storageKey) ?? null;
+    },
+    get setCalls() {
+      return setCalls;
+    }
+  };
+}
+
+function backupEnvelope(data, overrides = {}) {
+  return {
+    format: storage.backupFormat,
+    applicationVersion: storage.applicationVersion,
+    schemaVersion: storage.schemaVersion,
+    backupCreatedAt: "2026-01-02T03:04:05.000Z",
+    data,
+    ...overrides
+  };
+}
+
+test("JSON backups include metadata and round-trip the complete application data", () => {
+  const store = createValidStore();
+  const createdAt = "2026-02-03T04:05:06.000Z";
+  const text = storage.exportBackup(store, createdAt);
+  const backup = JSON.parse(text);
+
+  assert.equal(backup.format, storage.backupFormat);
+  assert.equal(backup.applicationVersion, storage.applicationVersion);
+  assert.equal(backup.schemaVersion, storage.schemaVersion);
+  assert.equal(backup.backupCreatedAt, createdAt);
+  assert.deepEqual(backup.data, clone(store));
+  assert.deepEqual(clone(storage.parseBackup(text)), clone(store));
+});
+
+test("court configuration, assignments, and legacy court names round-trip through JSON backups", () => {
+  const store = createValidStore();
+  const tournament = store.tournaments["tournament-a"];
+  tournament.courts = {
+    "court-a": { id: "court-a", name: "Court One" }
+  };
+  tournament.categories["category-a"].matches["match-a"].courtId = "court-a";
+  tournament.categories["category-a"].matches["match-a"].court = "Court One";
+
+  const text = storage.exportBackup(store, "2026-03-01T10:00:00.000Z");
+  const restored = storage.parseBackup(text);
+  assert.equal(restored.tournaments["tournament-a"].courts["court-a"].name, "Court One");
+  assert.equal(restored.tournaments["tournament-a"].categories["category-a"].matches["match-a"].courtId, "court-a");
+  assert.equal(restored.tournaments["tournament-a"].categories["category-a"].matches["match-a"].court, "Court One");
+
+  const legacy = createValidStore();
+  legacy.tournaments["tournament-a"].courts = {};
+  legacy.tournaments["tournament-a"].categories["category-a"].matches["match-a"].court = "Center Court";
+  const legacyRestored = storage.parseBackup(storage.exportBackup(legacy));
+  const legacyMatch = legacyRestored.tournaments["tournament-a"].categories["category-a"].matches["match-a"];
+  assert.equal(legacyMatch.court, "Center Court");
+  assert.equal(typeof legacyMatch.courtId, "string");
+  assert.ok(legacyRestored.tournaments["tournament-a"].courts[legacyMatch.courtId]);
+});
+
+test("invalid JSON, unsupported versions, and invalid nested records are rejected", () => {
+  assert.throws(() => storage.parseBackup("{"), /not valid JSON/);
+  assert.throws(
+    () => storage.parseBackup(JSON.stringify(backupEnvelope({}, { schemaVersion: 999 }))),
+    /Unsupported backup schema version/
+  );
+  assert.throws(
+    () => storage.parseBackup(JSON.stringify({ ...backupEnvelope({}), format: "other-app" })),
+    /not a Badminton Tournament Manager V2 backup/
+  );
+
+  const invalidCases = [
+    (store) => { store.tournaments["tournament-a"].name = ""; },
+    (store) => {
+      store.tournaments["tournament-a"].categories["category-a"].participants.a.name = "";
+    },
+    (store) => {
+      store.tournaments["tournament-a"].categories["category-a"].groups["group-a"].entrantIds = ["missing"];
+    },
+    (store) => {
+      store.tournaments["tournament-a"].categories["category-a"].matches["match-a"].games = [
+        { s1: "not-a-score", s2: "18" }
+      ];
+    },
+    (store) => {
+      store.tournaments["tournament-a"].categories["category-a"].scoring.gamesPerMatch = 2;
+    },
+    (store) => {
+      const category = store.tournaments["tournament-a"].categories["category-a"];
+      category.matches["duplicate"] = {
+        ...category.matches["match-a"],
+        id: "duplicate"
+      };
+    }
+  ];
+  invalidCases.forEach((mutate) => {
+    const data = createValidStore();
+    mutate(data);
+    assert.throws(() => storage.parseBackup(JSON.stringify(backupEnvelope(data))));
+  });
+});
+
+test("valid playoff brackets retain empty bye slots during validation", () => {
+  const store = createValidStore();
+  const category = store.tournaments["tournament-a"].categories["category-a"];
+  ["c", "d", "e"].forEach((id) => {
+    category.participants[id] = { id, name: `Player ${id.toUpperCase()}` };
+    category.groups["group-a"].entrantIds.push(id);
+  });
+  category.playoffFormat = "single-elimination";
+  category.playoffs = model.generatePlayoffBracket(
+    ["a", "b", "c", "d", "e"],
+    "single-elimination",
+    category.scoring
+  );
+  assert.equal(storage.validateStore(store), store);
+});
+
+test("group size configuration validates existing group capacity", () => {
+  const store = model.createStore();
+  const tournament = model.createTournament({ id: "capacity-tournament", name: "Capacity" });
+  const category = model.createCategory({ id: "capacity-category", name: "Pairs" });
+  category.participants = Object.fromEntries(Array.from({ length: 6 }, (_, index) => {
+    const id = `player-${index + 1}`;
+    return [id, { id, name: id }];
+  }));
+  category.teams = {
+    a: { id: "a", name: "A", playerIds: ["player-1", "player-2"] },
+    b: { id: "b", name: "B", playerIds: ["player-3", "player-4"] },
+    c: { id: "c", name: "C", playerIds: ["player-5", "player-6"] }
+  };
+  category.groupConfig = {
+    groupCount: 1,
+    groupSize: 2,
+    allocationMethod: "manual",
+    approved: false
+  };
+  category.groups = {
+    "group-a": { id: "group-a", name: "Group A", entrantIds: ["a", "b", "c"] }
+  };
+  tournament.categories[category.id] = category;
+  store.tournaments[tournament.id] = tournament;
+
+  assert.throws(() => storage.validateStore(store), /exceeds configured capacity/);
+  category.groupConfig.groupSize = 3;
+  assert.doesNotThrow(() => storage.validateStore(store));
+});
+
+test("invalid backup imports never write and a valid import replaces data only after validation", async () => {
+  const existing = createValidStore();
+  existing.tournaments["tournament-a"].name = "Existing";
+  const existingRaw = JSON.stringify({ schemaVersion: storage.schemaVersion, data: existing });
+  const memoryStorage = createMemoryStorage(existingRaw);
+  const repository = repositoryApi.createLocalStorageRepository(memoryStorage);
+  const invalidText = JSON.stringify(backupEnvelope({ tournaments: {} }, { schemaVersion: 50 }));
+
+  await assert.rejects(repository.importBackup(invalidText), /Unsupported backup schema version/);
+  assert.equal(memoryStorage.setCalls, 0);
+  assert.equal(memoryStorage.value, existingRaw);
+
+  const invalidNestedData = createValidStore();
+  invalidNestedData.tournaments["tournament-a"].categories["category-a"].participants.a.name = "";
+  await assert.rejects(
+    repository.importBackup(JSON.stringify(backupEnvelope(invalidNestedData))),
+    /Invalid V2 data/
+  );
+  assert.equal(memoryStorage.setCalls, 0);
+  assert.equal(memoryStorage.value, existingRaw);
+
+  const replacement = createValidStore();
+  replacement.tournaments["tournament-a"].name = "Restored";
+  const imported = await repository.importBackup(storage.exportBackup(replacement));
+  assert.equal(imported.tournaments["tournament-a"].name, "Restored");
+  assert.equal(JSON.parse(memoryStorage.value).schemaVersion, storage.schemaVersion);
+  assert.equal(JSON.parse(memoryStorage.value).data.tournaments["tournament-a"].name, "Restored");
+});
+
+test("repository reports read and write failures without replacing saved data", async () => {
+  const readFailure = repositoryApi.createLocalStorageRepository(createMemoryStorage(null, { failGet: true }));
+  await assert.rejects(readFailure.load(), /storage read failed/);
+
+  const originalWindow = context.window;
+  context.window = Object.defineProperty({}, "localStorage", {
+    get() {
+      throw new Error("storage access denied");
+    }
+  });
+  const inaccessibleRepository = repositoryApi.createLocalStorageRepository();
+  await assert.rejects(inaccessibleRepository.load(), /storage access denied/);
+  context.window = originalWindow;
+
+  const existingRaw = JSON.stringify({
+    schemaVersion: storage.schemaVersion,
+    data: createValidStore()
+  });
+  const writeFailureStorage = createMemoryStorage(existingRaw, { failSet: true });
+  const repository = repositoryApi.createLocalStorageRepository(writeFailureStorage);
+  await assert.rejects(repository.save(createValidStore()), /storage write failed/);
+  await assert.rejects(repository.importBackup(storage.exportBackup(createValidStore())), /storage write failed/);
+  assert.equal(writeFailureStorage.value, existingRaw);
+});
+
+test("local repository loads empty storage and exports the persisted snapshot", async () => {
+  const memoryStorage = createMemoryStorage();
+  const repository = repositoryApi.createLocalStorageRepository(memoryStorage);
+  assert.deepEqual(clone(await repository.load()), { tournaments: {} });
+
+  const store = createValidStore();
+  await repository.save(store);
+  const backup = JSON.parse(await repository.exportBackup());
+  assert.deepEqual(backup.data, clone(store));
+});
+
+test("partial fixture draws persist unchanged with independent group match counts", async () => {
+  const tournament = model.createTournament({ id: "partial-tournament", name: "Partial Draw" });
+  const category = model.createCategory({ id: "partial-category", name: "Singles", type: "singles" });
+  category.participants = Object.fromEntries(Array.from({ length: 14 }, (_, index) => {
+    const id = `entrant-${index + 1}`;
+    return [id, { id, name: id }];
+  }));
+  const firstGroup = {
+    id: "group-a",
+    name: "Group A",
+    entrantIds: Object.keys(category.participants).slice(0, 8)
+  };
+  const secondGroup = {
+    id: "group-b",
+    name: "Group B",
+    entrantIds: Object.keys(category.participants).slice(8)
+  };
+  category.groups = { [firstGroup.id]: firstGroup, [secondGroup.id]: secondGroup };
+  category.groupConfig = {
+    groupCount: 2,
+    groupSize: 8,
+    allocationMethod: "manual",
+    approved: true
+  };
+  const configurations = [
+    [firstGroup, 5],
+    [secondGroup, 3]
+  ];
+  const fixtureGroups = {};
+  category.matches = {};
+  configurations.forEach(([group, matchesPerTeam]) => {
+    const schedule = model.generatePartialRoundRobin(group, matchesPerTeam);
+    fixtureGroups[group.id] = {
+      rounds: schedule.rounds,
+      byes: schedule.byes,
+      roundRobinType: "partial",
+      matchesPerTeam
+    };
+    schedule.matches.forEach((match) => {
+      category.matches[match.id] = match;
+    });
+  });
+  category.fixtures = {
+    type: "round-robin",
+    roundRobinType: "partial",
+    groups: fixtureGroups
+  };
+  tournament.categories[category.id] = category;
+  const store = model.createStore();
+  store.tournaments[tournament.id] = tournament;
+  const memoryStorage = createMemoryStorage();
+  const repository = repositoryApi.createLocalStorageRepository(memoryStorage);
+
+  await repository.save(store);
+  const loaded = await repository.load();
+  const restoredCategory = loaded.tournaments[tournament.id].categories[category.id];
+  assert.deepEqual(clone(restoredCategory.fixtures), clone(category.fixtures));
+  assert.deepEqual(clone(restoredCategory.matches), clone(category.matches));
+  assert.deepEqual(
+    Object.values(restoredCategory.fixtures.groups).map((group) => group.matchesPerTeam),
+    [5, 3]
+  );
+});
+
+test("existing schema-v2 local data remains readable without being rewritten", async () => {
+  const store = createValidStore();
+  const raw = JSON.stringify({
+    schemaVersion: storage.schemaVersion,
+    savedAt: "2026-03-04T05:06:07.000Z",
+    data: store
+  });
+  const memoryStorage = createMemoryStorage(raw);
+  const repository = repositoryApi.createLocalStorageRepository(memoryStorage);
+
+  assert.deepEqual(clone(await repository.load()), clone(store));
+  assert.equal(memoryStorage.setCalls, 0);
+  assert.equal(memoryStorage.value, raw);
+});
+
+test("legacy backup migration preserves existing scoring settings and match results", () => {
+  const store = createValidStore();
+  const category = store.tournaments["tournament-a"].categories["category-a"];
+  category.scoring = {
+    ...category.scoring,
+    gamePointsToWin: 15,
+    gamesPerMatch: 1,
+    winningMargin: 0,
+    maxPoints: null
+  };
+  category.matches["match-a"].games = [{ s1: "15", s2: "10" }];
+  const legacyData = clone(store);
+  delete legacyData.tournaments["tournament-a"].startDate;
+
+  const backup = backupEnvelope(legacyData, { schemaVersion: 1 });
+  const migrated = storage.parseBackup(JSON.stringify(backup));
+  const migratedCategory = migrated.tournaments["tournament-a"].categories["category-a"];
+  assert.equal(migratedCategory.scoring.gamePointsToWin, 15);
+  assert.equal(migratedCategory.scoring.gamesPerMatch, 1);
+  assert.equal(migratedCategory.matches["match-a"].games[0].s1, "15");
+  assert.equal(migrated.tournaments["tournament-a"].startDate, "");
+});
