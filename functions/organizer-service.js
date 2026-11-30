@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 
 const PRIMARY_OWNER_EMAIL = "iqbalnazirsumon@gmail.com";
+const PRIMARY_OWNER_UID = "K86SZX6L9lQn9Ezzh8y4BwUiiFb2";
 const MANAGEMENT_PATH = "badminton_app_v2/organizerManagement";
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -175,33 +176,35 @@ function createOrganizerService({ auth, database, primaryOwnerUid, now = () => D
       return { status: "organizer-added", email };
     }
 
-    let user;
-    try {
-      user = await auth.getUserByEmail(email);
-    } catch (error) {
-      if (error.code !== "auth/user-not-found") throw error;
-    }
-    if (user && user.uid === primaryOwnerUid) {
+    let ownerMatch = false;
+    const transaction = await getManagementRef().transaction((current) => {
+      const management = current || {};
+      const organizers = Object.entries(management.organizers || {}).filter(([, organizer]) =>
+        organizer && typeof organizer.email === "string" && organizer.email.trim().toLowerCase() === email
+      );
+      ownerMatch = organizers.some(([uid]) => uid === primaryOwnerUid);
+      if (ownerMatch) return;
+      if (management.invitations) delete management.invitations[invitationId];
+      organizers.forEach(([, organizer]) => {
+        organizer.active = false;
+        organizer.removedAt = new Date(now()).toISOString();
+        organizer.removedBy = owner.uid;
+      });
+      return management;
+    });
+    if (ownerMatch) {
       throw new OrganizerServiceError("failed-precondition", "The Primary Owner cannot be removed or changed.");
     }
-
-    const updates = { [`invitations/${invitationId}`]: null };
-    if (user) {
-      const record = await getManagementRef().child(`organizers/${user.uid}`).once("value");
-      if (record.val() && record.val().email === email) {
-        updates[`organizers/${user.uid}/active`] = false;
-        updates[`organizers/${user.uid}/removedAt`] = new Date(now()).toISOString();
-        updates[`organizers/${user.uid}/removedBy`] = owner.uid;
-      }
+    if (!transaction.committed) {
+      throw new OrganizerServiceError("aborted", "Organizer removal could not be completed.");
     }
-    await getManagementRef().update(updates);
     return { status: "organizer-removed", email };
   }
 
   async function claimInvitation(request) {
     const caller = requireGoogleCaller(request);
     requireConfiguredOwner();
-    if (caller.email === PRIMARY_OWNER_EMAIL && caller.uid === primaryOwnerUid) {
+    if (caller.email === PRIMARY_OWNER_EMAIL || caller.uid === primaryOwnerUid) {
       return { claimed: false };
     }
     const user = await auth.getUser(caller.uid);
@@ -249,6 +252,7 @@ module.exports = {
   MANAGEMENT_PATH,
   OrganizerServiceError,
   PRIMARY_OWNER_EMAIL,
+  PRIMARY_OWNER_UID,
   createOrganizerService,
   emailKey,
   normalizeEmail

@@ -1,4 +1,4 @@
-const TournamentStorage = (() => {
+const TournamentStorage = ((TournamentModel) => {
   const storageKey = "badmintonTournamentManagerV2";
   const schemaVersion = 2;
   const applicationVersion = "2";
@@ -607,4 +607,6 @@ const TournamentStorage = (() => {
     load,
     save
   };
-})();
+})(typeof module !== "undefined" && module.exports ? require("./v2-model.js") : TournamentModel);
+
+if (typeof module !== "undefined" && module.exports) module.exports = TournamentStorage;

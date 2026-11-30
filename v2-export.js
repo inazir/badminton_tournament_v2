@@ -28,7 +28,9 @@ const TournamentCsv = (() => {
     "points_for",
     "points_against",
     "point_difference",
-    "champion"
+    "champion",
+    "court",
+    "match_time"
   ];
 
   function csvCell(value) {
@@ -70,7 +72,9 @@ const TournamentCsv = (() => {
       leg: match.leg,
       match_status: matchStatus(result),
       games: (match.games || []).map((game) => `${game.s1 ?? ""}-${game.s2 ?? ""}`).join("; "),
-      points: result.valid && result.enteredGamesCount ? result.pointsScored.join("-") : ""
+      points: result.valid && result.enteredGamesCount ? result.pointsScored.join("-") : "",
+      court: match.court,
+      match_time: match.time
     };
   }
 

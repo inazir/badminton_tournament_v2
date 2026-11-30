@@ -19,6 +19,78 @@ const repositoryApi = vm.runInContext(
   context
 );
 
+test("cloud repository preserves schema and rejects stale revisions", async () => {
+  let record = null;
+  const transport = {
+    async read() { return record; },
+    async write(expected, next) {
+      if ((record?.revision || 0) !== expected) return false;
+      record = next;
+      return true;
+    },
+    subscribe() { return () => {}; }
+  };
+  const first = repositoryApi.createCloudRepository(transport);
+  const second = repositoryApi.createCloudRepository(transport);
+  await first.load();
+  await second.load();
+  const store = createValidStore();
+  await first.save(store);
+  assert.deepEqual(JSON.parse(record.payload), JSON.parse(JSON.stringify(store)));
+  await assert.rejects(second.save(store), /changed on another device/);
+  assert.equal(record.revision, 1);
+  await second.exportBackup();
+  await assert.rejects(second.save(store), /changed on another device/);
+  await second.load();
+  await assert.rejects(second.mergeLocal(store), /matching tournament IDs/);
+  assert.equal(record.revision, 1);
+  const otherStore = { tournaments: { other: model.createTournament({ id: "other", name: "Other" }) } };
+  await second.mergeLocal(otherStore);
+  assert.equal(record.revision, 2);
+  assert.deepEqual(Object.keys(JSON.parse(record.payload).tournaments).sort(), ["other", "tournament-a"]);
+});
+
+test("cloud controls retain local data and pause edits on remote changes", async () => {
+  const source = fs.readFileSync(path.join(root, "v2-app.js"), "utf8");
+  const end = source.indexOf("\nfunction renderApplication()");
+  assert.ok(end > 0);
+  const elements = {};
+  const localStore = createValidStore();
+  let record = null;
+  let listener;
+  const local = { load: async () => JSON.parse(JSON.stringify(localStore)) };
+  const transport = {
+    read: async () => record,
+    write: async (expected, next) => {
+      if ((record?.revision || 0) !== expected) return false;
+      record = next;
+      return true;
+    },
+    subscribe: (callback) => { listener = callback; return () => {}; }
+  };
+  const ui = vm.createContext({
+    TournamentModel: model,
+    TournamentRepository: { createLocalStorageRepository: () => local, createCloudRepository: repositoryApi.createCloudRepository },
+    document: {
+      getElementById(id) { return elements[id] ||= { addEventListener(_type, callback) { this.handler = callback; } }; },
+      querySelector: () => ({ classList: { toggle() {} } })
+    },
+    firebaseAuth: { currentUser: {}, createCloudTransport: () => transport },
+    organizerRole: "organizer",
+    renderApplication: () => {},
+    window: { confirm: () => true }
+  });
+  vm.runInContext(source.slice(0, end), ui);
+  await elements["use-cloud"].handler();
+  assert.equal(vm.runInContext("v2Repository !== localRepository && storageReady", ui), true);
+  await elements["import-local-cloud"].handler();
+  assert.equal(JSON.parse(record.payload).tournaments["tournament-a"].name, localStore.tournaments["tournament-a"].name);
+  assert.ok(localStore.tournaments["tournament-a"]);
+  listener({ revision: 2, payload: record.payload });
+  assert.equal(vm.runInContext("storageReady", ui), false);
+  assert.match(elements["sync-status"].textContent, /Cloud data changed/);
+});
+
 function createValidStore() {
   const tournament = model.createTournament({ id: "tournament-a", name: "Local Open" });
   const category = model.createCategory({ id: "category-a", name: "Singles", type: "singles" });

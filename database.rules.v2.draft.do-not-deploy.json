@@ -2,20 +2,13 @@
   "rules": {
     "badminton_app_v2": {
       "snapshot": {
-        ".read": "auth != null && (auth.uid === '__PRIMARY_OWNER_UID_REQUIRED__' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)",
-        ".write": "auth != null && (auth.uid === '__PRIMARY_OWNER_UID_REQUIRED__' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)",
-        ".validate": "newData.hasChildren(['schemaVersion', 'revision', 'updatedAt', 'private', 'public']) && newData.child('schemaVersion').val() === 2 && newData.child('revision').isNumber()",
-        "schemaVersion": {
-          ".read": "auth != null && (auth.uid === '__PRIMARY_OWNER_UID_REQUIRED__' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)"
-        },
-        "revision": {
-          ".read": "auth != null && (auth.uid === '__PRIMARY_OWNER_UID_REQUIRED__' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)"
-        },
-        "updatedAt": {
-          ".read": "auth != null && (auth.uid === '__PRIMARY_OWNER_UID_REQUIRED__' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)"
-        },
+        ".read": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && (auth.uid === 'K86SZX6L9lQn9Ezzh8y4BwUiiFb2' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)",
         "private": {
-          ".read": "auth != null && (auth.uid === '__PRIMARY_OWNER_UID_REQUIRED__' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)"
+          ".write": false,
+          ".validate": "newData.hasChildren(['revision', 'payload'])",
+          "revision": { ".validate": "newData.isNumber() && newData.val() > 0" },
+          "payload": { ".validate": "newData.isString() && newData.val().length > 0" },
+          "$other": { ".validate": false }
         },
         "public": {
           "tournaments": {
@@ -24,7 +17,7 @@
         }
       },
       "organizerManagement": {
-        ".read": "auth != null && auth.uid === '__PRIMARY_OWNER_UID_REQUIRED__'",
+        ".read": "auth != null && auth.uid === 'K86SZX6L9lQn9Ezzh8y4BwUiiFb2' && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com'",
         ".write": false
       }
     }

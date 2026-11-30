@@ -1,0 +1,31 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "tournament_data": {
+      ".read": false,
+      ".write": false
+    },
+    "badminton_app_v2": {
+      "snapshot": {
+        ".read": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && (auth.uid === 'K86SZX6L9lQn9Ezzh8y4BwUiiFb2' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)",
+        "private": {
+          ".write": false,
+          ".validate": "newData.hasChildren(['revision', 'payload'])",
+          "revision": { ".validate": "newData.isNumber() && newData.val() > 0" },
+          "payload": { ".validate": "newData.isString() && newData.val().length > 0" },
+          "$other": { ".validate": false }
+        },
+        "public": {
+          "tournaments": {
+            ".read": true
+          }
+        }
+      },
+      "organizerManagement": {
+        ".read": "auth != null && auth.uid === 'K86SZX6L9lQn9Ezzh8y4BwUiiFb2' && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com'",
+        ".write": false
+      }
+    }
+  }
+}

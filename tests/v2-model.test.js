@@ -710,6 +710,47 @@ test("semifinal and quarterfinal formats enforce qualifier counts and preserve s
   );
 });
 
+test("standings mark only saved playoff qualifiers for singles and doubles", () => {
+  const source = fs.readFileSync(path.join(root, "v2-app.js"), "utf8");
+  const start = source.indexOf("function renderStandings() {");
+  const end = source.indexOf("\nfunction renderTieResolutionForm(", start);
+  assert.ok(start >= 0 && end > start);
+
+  for (const type of ["singles", "doubles"]) {
+    const category = model.createCategory({ name: type, type });
+    const entrants = {
+      a: { id: "a", name: "Alpha" },
+      b: { id: "b", name: "Bravo" },
+      c: { id: "c", name: "Charlie" }
+    };
+    category[type === "singles" ? "participants" : "teams"] = entrants;
+    category.groups = { group: { id: "group", name: "Group", entrantIds: ["a", "b", "c"] } };
+    const elements = {};
+    const appContext = vm.createContext({
+      TournamentModel: model,
+      document: { getElementById: (elementId) => elements[elementId] ||= {} },
+      getSelectedTournament: () => ({ name: "Open" }),
+      getSelectedCategory: () => category,
+      getCategoryEntrants: () => Object.values(entrants),
+      escapeHtml: (value) => String(value),
+      renderTieResolutionForm: () => ""
+    });
+    vm.runInContext(source.slice(start, end), appContext);
+
+    appContext.renderStandings();
+    assert.doesNotMatch(elements["standings-list"].innerHTML, /\(Qualified\)/);
+    category.playoffs = model.generatePlayoffBracket(["a", "c"], "single-elimination", category.scoring);
+    appContext.renderStandings();
+    const html = elements["standings-list"].innerHTML;
+    assert.match(html, /Alpha <span class="context-text">\(Qualified\)<\/span>/);
+    assert.match(html, /Charlie <span class="context-text">\(Qualified\)<\/span>/);
+    assert.doesNotMatch(html, /Bravo <span class="context-text">\(Qualified\)<\/span>/);
+    category.playoffs = {};
+    appContext.renderStandings();
+    assert.doesNotMatch(elements["standings-list"].innerHTML, /\(Qualified\)/);
+  }
+});
+
 test("tournament CSV export includes standings and schedules with safe spreadsheet cells", () => {
   const tournament = model.createTournament({ name: '=Cup, "Final"', status: "completed" });
   const category = model.createCategory({ name: "Singles", type: "singles" });
@@ -730,10 +771,13 @@ test("tournament CSV export includes standings and schedules with safe spreadshe
       round: 1,
       t1: "a",
       t2: "b",
+      court: "Court A",
+      time: "09:15",
       games: [{ s1: "21", s2: "18" }]
     }
   };
   category.playoffs = model.generatePlayoffBracket(["a", "b"], "single-elimination", category.scoring);
+  Object.assign(Object.values(category.playoffs.matches)[0], { court: "=Court B", time: "10:30" });
   tournament.categories[category.id] = category;
 
   const contents = csv.toCsv(tournament);
@@ -743,6 +787,11 @@ test("tournament CSV export includes standings and schedules with safe spreadshe
   assert.ok(contents.includes('"standing"'));
   assert.ok(contents.includes('"group_match"'));
   assert.ok(contents.includes('"playoff_match"'));
+  const rows = contents.split("\r\n");
+  assert.ok(rows[0].endsWith('"champion","court","match_time"'));
+  assert.ok(rows.find((row) => row.startsWith('"group_match"')).endsWith('"Court A","09:15"'));
+  assert.ok(rows.find((row) => row.startsWith('"playoff_match"')).endsWith('"\'=Court B","10:30"'));
+  assert.ok(rows.find((row) => row.startsWith('"category"')).endsWith('"",""'));
   assert.ok(contents.includes(`"'=HYPERLINK(""x"")"`));
   assert.ok(contents.includes('"Player, ""B"""'));
   assert.equal(csv.fileName(tournament).includes("/"), false);

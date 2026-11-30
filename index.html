@@ -35,7 +35,7 @@
           <h2>Public tournament view</h2>
           <button id="export-tournament-csv" class="primary-btn" type="button" disabled>Export CSV</button>
         </div>
-        <p class="context-text">Read-only overview for this device. This view is not publicly hosted or shared online.</p>
+        <p class="context-text">Read-only overview. This view is not publicly hosted or shared online.</p>
         <p id="dashboard-context" class="context-text">Select a tournament first.</p>
         <p id="dashboard-export-error" class="form-error" role="alert"></p>
       </div>
@@ -88,8 +88,8 @@
         </div>
       </div>
       <div class="card">
-        <h2>Local data backup</h2>
-        <p class="context-text">Export or restore all tournaments and categories on this device. Import replaces all current V2 data.</p>
+        <h2>Data backup</h2>
+        <p class="context-text">Export or restore all tournaments in the selected storage mode. Import replaces its current V2 data.</p>
         <div class="backup-actions">
           <button id="export-backup" class="primary-btn" type="button">Export JSON backup</button>
           <label class="backup-file-label">Choose backup file
@@ -110,7 +110,14 @@
         <p id="auth-status" class="context-text" role="status">Firebase Authentication is not configured. LocalStorage remains active.</p>
         <p id="auth-identity" class="context-text" hidden></p>
         <p id="auth-error" class="form-error" role="alert"></p>
-        <p class="context-text">Temporary authentication-only mode. Organizer authorization is not configured; tournament data remains stored locally on this device.</p>
+        <p id="auth-mode" class="context-text">Temporary authentication-only mode. Organizer authorization is not configured; tournament data remains stored locally on this device.</p>
+        <div class="form-actions" id="cloud-controls" hidden>
+          <button id="use-cloud" class="secondary-btn" type="button">Use cloud</button>
+          <button id="use-local" class="secondary-btn" type="button" hidden>Use local</button>
+          <button id="reload-cloud" class="secondary-btn" type="button" hidden>Reload cloud</button>
+          <button id="import-local-cloud" class="secondary-btn" type="button" hidden>Import local to cloud</button>
+        </div>
+        <p id="cloud-error" class="form-error" role="alert"></p>
       </div>
       <section id="organizer-management" class="card" hidden>
         <h2>Organizer Management</h2>

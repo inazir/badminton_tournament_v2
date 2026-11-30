@@ -1,13 +1,15 @@
 # Firebase Integration Plan — Phase 1 and Foundation Status
 
+**Update:** Isolated Auth, Database, and Functions emulator tests now run against `demo-badminton-v2` using synthetic data. See [project-state.md](project-state.md) for setup and current limitations. The historical notes below predate that emulator run.
+
 ## Current implementation status
 
 The initial repository review has been followed by an inactive Firebase Authentication and multi-organizer foundation. This is not a completed Firebase integration:
 
 - The existing LocalStorage repository remains the active application repository; tournament reads, writes, imports, and exports remain local.
-- Temporary Google Auth bootstrap is enabled using the supplied Web App config. It initializes only Firebase App/Auth and exposes sign-in, sign-out, and auth-state observation; the primary `enabled` flag remains false, and no database, Functions, or organizer-management API is exposed in bootstrap mode. The Primary Owner UID remains blank.
+- Temporary Google Auth bootstrap is enabled using the supplied Web App config. It initializes only Firebase App/Auth and exposes sign-in, sign-out, and auth-state observation; the primary `enabled` flag remains false. The verified Primary Owner UID is pinned locally. The separate callable-backed organizer authorization flag is disabled by default.
 - Trusted Cloud Functions source and organizer-management logic are present, including verified Google identity checks, owner-only management, invitations, and a permanent owner guard.
-- `database.rules.v2.draft.do-not-deploy.json` is only a V2 rules draft with an owner-UID placeholder. It is not safe to deploy; it does not preserve or define the legacy `/tournament_data` policy.
+- `database.rules.v2.draft.do-not-deploy.json` is only a V2 rules draft. It is not safe to deploy; it does not preserve or define the legacy `/tournament_data` policy.
 - Local unit tests cover organizer service behavior, mock the Auth bootstrap adapter, and statically inspect the draft. No Firebase Emulator, live Firebase project, database, or Auth account was used, and deployed authorization has not been tested.
 - `/tournament_data` and existing browser LocalStorage were not accessed or changed.
 
@@ -204,10 +206,10 @@ If existing rules cannot be obtained or the legacy access policy cannot be confi
 - Bootstrap loads only Firebase App/Auth; it does not initialize Realtime Database or Functions and exposes no organizer-management or privileged callable methods.
 - The new Cloud Functions package has not been installed, built, deployed, or run in an emulator. Confirm the project can host Functions and meet its billing/region requirements.
 - Organizer role operations use a trusted Functions service in source, but this implementation is not yet a deployed or operational security boundary. Do not claim active authorization.
-- The rules draft has a deliberate `__PRIMARY_OWNER_UID_REQUIRED__` placeholder and permits nothing for legacy `/tournament_data`. It is not deployable as the complete database ruleset. Obtain the current full rules and owner-confirmed legacy policy before preparing any replacement.
+- The rules draft pins the supplied owner UID but permits nothing for legacy `/tournament_data`. It is not deployable as the complete database ruleset. Obtain the current full rules and owner-confirmed legacy policy before preparing any replacement.
 - Emulator and browser authentication tests were not run. The available validation is Node unit testing plus a static JSON/rules-draft check; those do not prove Firebase Rules or callable security.
 - The cloud tournament repository, snapshot persistence, public projection publishing, multi-device synchronization, and local-to-cloud migration are not implemented. Tournament functionality and backups continue using LocalStorage.
-- The Primary Owner UID must be verified against the designated Google account and pinned consistently in Functions configuration and reviewed database rules. The email alone is not an authorization identity.
+- The supplied Primary Owner UID is pinned in Functions and the draft rules. Verify the complete rules in emulators before deployment. The email alone is not an authorization identity.
 - Firebase project owners/admins retain ultimate control over rules and Functions; application logic cannot prevent privileged project administrators from changing roles or deleting the underlying account.
 - Concurrent cloud edits still require revision checks before any cloud repository is enabled. The current async `save()` API does not provide synchronization or conflict resolution.
 - No Firebase project, database, deployed rules, or production data was accessed. The legacy `app.js`, legacy `/tournament_data`, and browser LocalStorage were not changed.

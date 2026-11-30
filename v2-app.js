@@ -5,7 +5,10 @@ let applicationReady = false;
 let savingInProgress = false;
 let selectedTournamentId = null;
 let selectedCategoryId = null;
-const v2Repository = TournamentRepository.createLocalStorageRepository();
+const localRepository = TournamentRepository.createLocalStorageRepository();
+let v2Repository = localRepository;
+let unsubscribeCloud = null;
+let pendingCloudRevision = null;
 
 function updateStorageStatus(message, hasError = false) {
   const status = document.getElementById("sync-status");
@@ -17,6 +20,127 @@ function updateStorageStatus(message, hasError = false) {
 function cloneStore(store) {
   return JSON.parse(JSON.stringify(store));
 }
+
+function markCloudStale() {
+  storageReady = false;
+  updateStorageStatus("Cloud data changed or access was lost. Export a backup of unsaved changes, then reload cloud or switch to local.", true);
+}
+
+function updateCloudControls() {
+  const allowed = Boolean(firebaseAuth?.createCloudTransport && firebaseAuth.currentUser
+    && ["primary-owner", "organizer"].includes(organizerRole));
+  const cloud = v2Repository !== localRepository;
+  document.getElementById("cloud-controls").hidden = !allowed && !cloud;
+  document.getElementById("use-cloud").hidden = cloud || !allowed;
+  document.getElementById("use-local").hidden = !cloud;
+  document.getElementById("reload-cloud").hidden = !cloud;
+  document.getElementById("import-local-cloud").hidden = !cloud || !allowed;
+  if (allowed || cloud) document.getElementById("auth-mode").textContent = cloud
+    ? "Cloud storage selected. Local data remains on this device."
+    : "Local storage selected.";
+}
+
+async function switchToLocal() {
+  if (unsubscribeCloud) unsubscribeCloud();
+  unsubscribeCloud = null;
+  pendingCloudRevision = null;
+  v2Repository = localRepository;
+  savingInProgress = false;
+  storageReady = false;
+  selectedTournamentId = null;
+  selectedCategoryId = null;
+  updateCloudControls();
+  await loadApplicationState();
+}
+
+document.getElementById("use-local").addEventListener("click", switchToLocal);
+document.getElementById("use-cloud").addEventListener("click", async () => {
+  if (!firebaseAuth?.currentUser || !["primary-owner", "organizer"].includes(organizerRole)) return;
+  savingInProgress = true;
+  const user = firebaseAuth.currentUser;
+  const error = document.getElementById("cloud-error");
+  try {
+    const repository = TournamentRepository.createCloudRepository(firebaseAuth.createCloudTransport());
+    const store = await repository.load();
+    if (firebaseAuth.currentUser !== user || !["primary-owner", "organizer"].includes(organizerRole)) return;
+    v2Repository = repository;
+    v2Store = store;
+    lastPersistedStore = cloneStore(store);
+    storageReady = true;
+    selectedTournamentId = null;
+    selectedCategoryId = null;
+    unsubscribeCloud = repository.subscribe((snapshot) => {
+      if (v2Repository !== repository) return;
+      if (savingInProgress) pendingCloudRevision = snapshot.revision;
+      else markCloudStale();
+    }, () => { if (v2Repository === repository) markCloudStale(); });
+    error.textContent = "";
+    updateStorageStatus("Cloud tournament data loaded");
+    updateCloudControls();
+    renderApplication();
+  } catch (failure) {
+    error.textContent = `Unable to load cloud data: ${failure.message}`;
+  } finally {
+    savingInProgress = false;
+    if (v2Repository !== localRepository && pendingCloudRevision !== null) {
+      if (pendingCloudRevision !== v2Repository.getRevision()) markCloudStale();
+      pendingCloudRevision = null;
+    }
+  }
+});
+
+document.getElementById("reload-cloud").addEventListener("click", async () => {
+  if (v2Repository === localRepository || !window.confirm("Reload cloud data? Unsaved edits will be discarded.")) return;
+  const repository = v2Repository;
+  savingInProgress = true;
+  try {
+    const store = await repository.load();
+    if (repository !== v2Repository) return;
+    v2Store = store;
+    lastPersistedStore = cloneStore(store);
+    storageReady = true;
+    selectedTournamentId = null;
+    selectedCategoryId = null;
+    updateStorageStatus("Cloud tournament data loaded");
+    renderApplication();
+  } catch (error) {
+    if (repository === v2Repository) markCloudStale();
+  } finally {
+    savingInProgress = false;
+    if (repository === v2Repository && pendingCloudRevision !== null) {
+      if (pendingCloudRevision !== repository.getRevision()) markCloudStale();
+      pendingCloudRevision = null;
+    }
+  }
+});
+
+document.getElementById("import-local-cloud").addEventListener("click", async () => {
+  if (v2Repository === localRepository || !storageReady || savingInProgress) return;
+  if (!window.confirm("Import local tournaments into cloud? Existing cloud tournaments will not be overwritten.")) return;
+  const repository = v2Repository;
+  savingInProgress = true;
+  try {
+    const localStore = await localRepository.load();
+    if (repository !== v2Repository || !firebaseAuth?.currentUser
+        || !["primary-owner", "organizer"].includes(organizerRole)) return;
+    const merged = await repository.mergeLocal(localStore);
+    if (repository !== v2Repository) return;
+    v2Store = merged;
+    lastPersistedStore = cloneStore(merged);
+    document.getElementById("cloud-error").textContent = "";
+    updateStorageStatus("Local tournaments imported to cloud; local data was kept.");
+    renderApplication();
+  } catch (error) {
+    document.getElementById("cloud-error").textContent = error.message;
+    if (/changed on another device/.test(error.message)) markCloudStale();
+  } finally {
+    savingInProgress = false;
+    if (repository === v2Repository && pendingCloudRevision !== null) {
+      if (pendingCloudRevision !== repository.getRevision()) markCloudStale();
+      pendingCloudRevision = null;
+    }
+  }
+});
 
 function renderApplication() {
   renderTournaments();
@@ -48,40 +172,57 @@ async function loadApplicationState() {
 async function persistStore(store, successMessage, restoreOnFailure) {
   if (!storageReady || savingInProgress) return false;
   savingInProgress = true;
-  updateStorageStatus("Saving local tournament data…");
+  const repository = v2Repository;
+  updateStorageStatus(repository === localRepository ? "Saving local tournament data…" : "Saving cloud tournament data…");
   try {
-    const savedAt = await v2Repository.save(store);
+    const savedAt = await repository.save(store);
+    if (repository !== v2Repository) return false;
     v2Store = store;
     lastPersistedStore = cloneStore(store);
-    updateStorageStatus(`${successMessage} ${new Date(savedAt).toLocaleTimeString()}`);
+    updateStorageStatus(`${repository === localRepository ? successMessage : "Saved to cloud at"} ${new Date(savedAt).toLocaleTimeString()}`);
     return true;
   } catch (error) {
-    if (restoreOnFailure && lastPersistedStore) {
+    if (repository !== v2Repository) return false;
+    const conflict = repository !== localRepository && /changed on another device/.test(error.message);
+    if (restoreOnFailure && lastPersistedStore && !conflict) {
       v2Store = cloneStore(lastPersistedStore);
       renderApplication();
     }
-    updateStorageStatus(`Unable to save local V2 data: ${error.message} Changes were not saved.`, true);
+    if (conflict) storageReady = false;
+    updateStorageStatus(`Unable to save V2 data: ${error.message} Changes were not saved.`, true);
     return false;
   } finally {
     savingInProgress = false;
+    if (repository === v2Repository && repository !== localRepository && pendingCloudRevision !== null) {
+      if (pendingCloudRevision !== repository.getRevision()) markCloudStale();
+      pendingCloudRevision = null;
+    }
   }
 }
 
 async function persistImportedBackup(text) {
   if (!storageReady || savingInProgress) return false;
   savingInProgress = true;
-  updateStorageStatus("Importing and saving local tournament data…");
+  const repository = v2Repository;
+  updateStorageStatus(repository === localRepository ? "Importing local backup…" : "Importing cloud backup…");
   try {
-    const importedStore = await v2Repository.importBackup(text);
+    const importedStore = await repository.importBackup(text);
+    if (repository !== v2Repository) return false;
     v2Store = importedStore;
     lastPersistedStore = cloneStore(importedStore);
-    updateStorageStatus(`Backup imported and saved on this device at ${new Date().toLocaleTimeString()}`);
+    updateStorageStatus(`Backup imported to ${repository === localRepository ? "this device" : "cloud"} at ${new Date().toLocaleTimeString()}`);
     return true;
   } catch (error) {
-    updateStorageStatus(`Unable to import local V2 backup: ${error.message} Existing data was kept.`, true);
+    if (repository !== v2Repository) return false;
+    if (repository !== localRepository && /changed on another device/.test(error.message)) storageReady = false;
+    updateStorageStatus(`Unable to import V2 backup: ${error.message} Existing data was kept.`, true);
     throw error;
   } finally {
     savingInProgress = false;
+    if (repository === v2Repository && repository !== localRepository && pendingCloudRevision !== null) {
+      if (pendingCloudRevision !== repository.getRevision()) markCloudStale();
+      pendingCloudRevision = null;
+    }
   }
 }
 
@@ -91,6 +232,8 @@ function saveV2State() {
 
 function guardApplicationActions(event) {
   if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button")) return;
+  if (event.type === "click" && applicationReady && !savingInProgress
+      && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #export-backup")) return;
   if (applicationReady && storageReady && !savingInProgress && !backupImportInProgress) return;
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -1193,6 +1336,7 @@ function renderStandings() {
     select.value = tieBreakers[index];
   });
   const groups = Object.values(category.groups || {});
+  const qualifierIds = new Set(category.playoffs?.qualifierIds || []);
 
   if (!groups.length) {
     container.className = "empty-state";
@@ -1214,7 +1358,7 @@ function renderStandings() {
             ${standings.map((entry, index) => `
               <tr>
                 <td>${index + 1}</td>
-                <td class="team-cell">${escapeHtml(entry.name)}</td>
+                <td class="team-cell">${escapeHtml(entry.name)}${qualifierIds.has(entry.id) ? ' <span class="context-text">(Qualified)</span>' : ""}</td>
                 <td>${entry.played}</td><td>${entry.wins}</td><td>${entry.draws}</td><td>${entry.losses}</td>
                 <td>${entry.matchPoints}</td><td>${entry.gamesWon}</td><td>${entry.gamesLost}</td><td>${entry.gameDifference > 0 ? `+${entry.gameDifference}` : entry.gameDifference}</td>
                 <td>${entry.pointsFor}</td><td>${entry.pointsAgainst}</td><td>${entry.pointDifference > 0 ? `+${entry.pointDifference}` : entry.pointDifference}</td>
@@ -1498,7 +1642,9 @@ document.getElementById("export-backup").addEventListener("click", async () => {
   const errorElement = document.getElementById("backup-error");
   errorElement.textContent = "";
   try {
-    const contents = await v2Repository.exportBackup();
+    const contents = v2Repository !== localRepository && !storageReady
+      ? TournamentStorage.exportBackup(v2Store)
+      : await v2Repository.exportBackup();
     downloadTextFile(
       `badminton-tournament-manager-backup-${TournamentStorage.schemaVersion}.json`,
       contents,
@@ -1528,7 +1674,9 @@ document.getElementById("import-backup").addEventListener("click", async () => {
   try {
     const backupText = await file.text();
     TournamentStorage.parseBackup(backupText);
-    if (!window.confirm("This will replace every tournament currently saved on this device. Continue?")) {
+    if (!window.confirm(v2Repository === localRepository
+      ? "This will replace every tournament currently saved on this device. Continue?"
+      : "This will replace every tournament in cloud storage. Continue?")) {
       return;
     }
     const imported = await persistImportedBackup(backupText);
@@ -1816,6 +1964,7 @@ document.getElementById("playoff-config-form").addEventListener("submit", (event
   category.champion = null;
   document.getElementById("playoff-format-error").textContent = "";
   errorElement.textContent = "";
+  renderStandings();
   renderPlayoffs();
   saveV2State();
 });
@@ -2079,6 +2228,87 @@ document.getElementById("team-list").addEventListener("click", (event) => {
 });
 
 let firebaseAuth = null;
+let organizerAuthVersion = 0;
+let organizerRole = "visitor";
+
+async function refreshOrganizerAccess(user) {
+  const version = ++organizerAuthVersion;
+  const section = document.getElementById("organizer-management");
+  const error = document.getElementById("organizer-error");
+  section.hidden = true;
+  organizerRole = "visitor";
+  if (!user || !firebaseAuth?.getAccess) {
+    if (v2Repository !== localRepository) await switchToLocal();
+    updateCloudControls();
+    return;
+  }
+  try {
+    let access = await firebaseAuth.getAccess();
+    if (version !== organizerAuthVersion) return;
+    if (access.role === "visitor") {
+      const result = await firebaseAuth.claimInvitation();
+      if (version !== organizerAuthVersion) return;
+      if (result.claimed) access = await firebaseAuth.getAccess();
+    }
+    if (version !== organizerAuthVersion) return;
+    organizerRole = access.role;
+    if (!["primary-owner", "organizer"].includes(access.role) && v2Repository !== localRepository) await switchToLocal();
+    updateCloudControls();
+    document.getElementById("auth-status").textContent = `Firebase access: ${access.role}.`;
+    if (access.role !== "primary-owner") return;
+    const data = await firebaseAuth.listOrganizers();
+    if (version !== organizerAuthVersion) return;
+    const entries = [
+      ...data.organizers.map((organizer) => ({ ...organizer, pending: false })),
+      ...data.invitations.map((invitation) => ({ ...invitation, pending: true }))
+    ];
+    const list = document.getElementById("organizer-list");
+    list.className = entries.length ? "organizer-list" : "empty-state";
+    list.innerHTML = entries.length ? entries.map((entry) => `
+      <div class="organizer-list-item"><span>${escapeHtml(entry.email)}${entry.pending ? " (invited)" : ""}</span>
+      <button class="small-btn" type="button" data-remove-organizer="${escapeHtml(entry.email)}">Remove</button></div>
+    `).join("") : "No additional organizers.";
+    document.getElementById("organizer-email").disabled = false;
+    document.getElementById("add-organizer").disabled = false;
+    error.textContent = "";
+    section.hidden = false;
+  } catch (failure) {
+    if (version !== organizerAuthVersion) return;
+    organizerRole = "visitor";
+    if (v2Repository !== localRepository) await switchToLocal();
+    updateCloudControls();
+    document.getElementById("auth-error").textContent = `Unable to verify organizer access: ${failure.message}`;
+  }
+}
+
+async function changeOrganizer(action, email) {
+  if (organizerRole !== "primary-owner" || !firebaseAuth?.currentUser) return;
+  const error = document.getElementById("organizer-error");
+  const button = document.getElementById("add-organizer");
+  button.disabled = true;
+  try {
+    await firebaseAuth.manageOrganizer(action, email);
+    document.getElementById("organizer-form").reset();
+    await refreshOrganizerAccess(firebaseAuth.currentUser);
+  } catch (failure) {
+    error.textContent = `Organizer request failed: ${failure.message}`;
+  } finally {
+    button.disabled = organizerRole !== "primary-owner";
+  }
+}
+
+document.getElementById("organizer-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  changeOrganizer("add", document.getElementById("organizer-email").value.trim());
+});
+
+document.getElementById("organizer-list").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-remove-organizer]");
+  if (button && window.confirm(`Remove organizer or invitation for ${button.dataset.removeOrganizer}?`)) {
+    changeOrganizer("remove", button.dataset.removeOrganizer);
+  }
+});
+
 function renderFirebaseIdentity(user) {
   const status = document.getElementById("auth-status");
   const signInButton = document.getElementById("google-sign-in");
@@ -2091,7 +2321,10 @@ function renderFirebaseIdentity(user) {
     identity.textContent = "";
     signInButton.hidden = false;
     signOutButton.hidden = true;
-    status.textContent = "Not signed in. Organizer authorization is not configured; tournament data remains local.";
+    status.textContent = firebaseAuth?.getAccess
+      ? "Not signed in. Tournament data remains local."
+      : "Not signed in. Organizer authorization is not configured; tournament data remains local.";
+    refreshOrganizerAccess(null);
     return;
   }
 
@@ -2101,11 +2334,33 @@ function renderFirebaseIdentity(user) {
   const verifiedLabel = user.emailVerified === true ? "Verified email" : "Email not verified";
   identity.textContent = `${verifiedLabel}: ${email} | Firebase UID: ${user.uid}`;
   identity.hidden = false;
-  status.textContent = "Signed in using authentication-only bootstrap. Organizer authorization is not configured; tournament data remains local.";
+  status.textContent = firebaseAuth?.getAccess
+    ? "Signed in. Checking organizer access; tournament data remains local."
+    : "Signed in using authentication-only bootstrap. Organizer authorization is not configured; tournament data remains local.";
+  refreshOrganizerAccess(user);
 }
 
 async function initializeFirebaseAuthentication() {
-  const config = window.V2_FIREBASE_CONFIG;
+  let config = window.V2_FIREBASE_CONFIG;
+  if (new URLSearchParams(window.location.search).get("firebase-emulator") === "1") {
+    if (!["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+      throw new Error("Firebase emulator mode requires a local origin.");
+    }
+    config = {
+      ...config,
+      enabled: false,
+      authBootstrapEnabled: true,
+      organizerAuthorizationEnabled: true,
+      emulators: true,
+      firebase: {
+        apiKey: "demo-key",
+        authDomain: "demo-badminton-v2.firebaseapp.com",
+        projectId: "demo-badminton-v2",
+        appId: "demo-app",
+        databaseURL: "http://127.0.0.1:19000?ns=demo-badminton-v2"
+      }
+    };
+  }
   const signInButton = document.getElementById("google-sign-in");
   const status = document.getElementById("auth-status");
   if (!config) {
@@ -2125,17 +2380,25 @@ async function initializeFirebaseAuthentication() {
   }
 
   try {
-    firebaseAuth = await window.TournamentFirebase.initializeAuthenticationOnly(config);
+    document.getElementById("auth-mode").textContent = config.organizerAuthorizationEnabled
+      ? "Organizer access uses trusted server authorization; tournament data remains stored locally on this device."
+      : "Temporary authentication-only mode. Organizer authorization is not configured; tournament data remains stored locally on this device.";
+    firebaseAuth = config.organizerAuthorizationEnabled
+      ? await window.TournamentFirebase.initializeOrganizerAuthorization(config)
+      : await window.TournamentFirebase.initializeAuthenticationOnly(config);
     signInButton.disabled = false;
     firebaseAuth.onAuthStateChanged(
       (user) => renderFirebaseIdentity(user),
       (error) => {
         signInButton.disabled = true;
+        refreshOrganizerAccess(null);
         document.getElementById("auth-error").textContent =
           `Unable to monitor Firebase sign-in state: ${error.message}`;
       }
     );
-    status.textContent = "Google Authentication is initialized in bootstrap mode. Organizer authorization is not configured; LocalStorage remains active.";
+    status.textContent = config.organizerAuthorizationEnabled
+      ? "Google Authentication initialized. Organizer access is checked on sign-in; LocalStorage remains active."
+      : "Google Authentication is initialized in bootstrap mode. Organizer authorization is not configured; LocalStorage remains active.";
   } catch (error) {
     status.textContent = "Firebase Authentication could not be initialized. LocalStorage remains active.";
     document.getElementById("auth-error").textContent = error.message;
@@ -2148,8 +2411,7 @@ document.getElementById("google-sign-in").addEventListener("click", async (event
   button.disabled = true;
   document.getElementById("auth-error").textContent = "";
   try {
-    const credential = await firebaseAuth.signIn();
-    renderFirebaseIdentity(credential.user);
+    await firebaseAuth.signIn();
   } catch (error) {
     document.getElementById("auth-error").textContent = `Google sign-in failed: ${error.message}`;
   } finally {
@@ -2162,7 +2424,6 @@ document.getElementById("google-sign-out").addEventListener("click", async (even
   button.disabled = true;
   try {
     await firebaseAuth.signOut();
-    renderFirebaseIdentity(null);
   } catch (error) {
     document.getElementById("auth-error").textContent = `Sign-out failed: ${error.message}`;
   } finally {

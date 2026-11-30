@@ -1,0 +1,11 @@
+{
+  "database": { "rules": "database.rules.v2.draft.do-not-deploy.json" },
+  "functions": { "source": "functions" },
+  "emulators": {
+    "auth": { "host": "127.0.0.1", "port": 19099 },
+    "database": { "host": "127.0.0.1", "port": 19000 },
+    "functions": { "host": "127.0.0.1", "port": 15001 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}

@@ -1,18 +1,13 @@
 "use strict";
 
 const admin = require("firebase-admin");
-const { defineString } = require("firebase-functions/params");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
-const { createOrganizerService, OrganizerServiceError } = require("./organizer-service");
+const { createOrganizerService, OrganizerServiceError, PRIMARY_OWNER_UID } = require("./organizer-service");
+const { adminOptions } = require("./firebase-environment");
+const { createTournamentService } = require("./tournament-service");
 
-const primaryOwnerUid = defineString("PRIMARY_OWNER_UID");
 const region = "europe-west1";
-const databaseURL = "https://badminton-tournament-77d65-default-rtdb.europe-west1.firebasedatabase.app";
-
-admin.initializeApp({
-  projectId: "badminton-tournament-77d65",
-  databaseURL
-});
+admin.initializeApp(adminOptions(process.env));
 
 function callable(handler) {
   return onCall({ region }, async (request) => {
@@ -20,7 +15,7 @@ function callable(handler) {
       const organizerService = createOrganizerService({
         auth: admin.auth(),
         database: admin.database(),
-        primaryOwnerUid: primaryOwnerUid.value()
+        primaryOwnerUid: PRIMARY_OWNER_UID
       });
       return await handler(request, organizerService);
     } catch (error) {
@@ -37,3 +32,4 @@ exports.getOrganizerAccess = callable((request, service) => service.getAccess(re
 exports.listOrganizers = callable((request, service) => service.listOrganizers(request));
 exports.manageOrganizer = callable((request, service) => service.manageOrganizer(request));
 exports.claimOrganizerInvitation = callable((request, service) => service.claimInvitation(request));
+exports.saveTournamentSnapshot = callable((request) => createTournamentService({ database: admin.database() }).saveSnapshot(request));

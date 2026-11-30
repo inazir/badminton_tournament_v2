@@ -34,6 +34,15 @@
     return { appSdk, authSdk };
   }
 
+  async function loadOrganizerSdk() {
+    const [{ appSdk, authSdk }, functionsSdk, databaseSdk] = await Promise.all([
+      loadAuthenticationSdk(),
+      import(`${sdkBase}/firebase-functions.js`),
+      import(`${sdkBase}/firebase-database.js`)
+    ]);
+    return { appSdk, authSdk, functionsSdk, databaseSdk };
+  }
+
   async function initializeAuthenticationOnly(config, loadSdk = loadAuthenticationSdk) {
     if (!config || config.authBootstrapEnabled !== true || config.enabled === true) {
       throw new Error("Authentication-only bootstrap mode is not enabled.");
@@ -42,10 +51,15 @@
     if (missing.length) {
       throw new Error(`Firebase configuration is incomplete: ${missing.join(", ")}.`);
     }
+    if (config.emulators && (config.firebase.projectId !== "demo-badminton-v2"
+        || config.firebase.databaseURL !== "http://127.0.0.1:19000?ns=demo-badminton-v2")) {
+      throw new Error("Firebase emulators require the isolated demo project.");
+    }
 
     const { appSdk, authSdk } = await loadSdk();
     const app = appSdk.initializeApp(config.firebase, "badminton-tournament-v2");
     const auth = authSdk.getAuth(app);
+    if (config.emulators) authSdk.connectAuthEmulator(auth, "http://127.0.0.1:19099", { disableWarnings: true });
 
     return Object.freeze({
       onAuthStateChanged(callback, onError) {
@@ -64,8 +78,64 @@
     });
   }
 
+  async function initializeOrganizerAuthorization(config, loadSdk = loadOrganizerSdk) {
+    if (!config || config.organizerAuthorizationEnabled !== true || config.enabled === true) {
+      throw new Error("Organizer authorization is not enabled.");
+    }
+    const missing = getMissingConfiguration(config);
+    if (missing.length || !config.functionsRegion) {
+      throw new Error("Firebase organizer configuration is incomplete.");
+    }
+    const sdk = await loadSdk();
+    let app;
+    const authClient = await initializeAuthenticationOnly(config, async () => ({
+      appSdk: { initializeApp(firebaseConfig, name) {
+        app = sdk.appSdk.initializeApp(firebaseConfig, name);
+        return app;
+      } },
+      authSdk: sdk.authSdk
+    }));
+    const functions = sdk.functionsSdk.getFunctions(app, config.functionsRegion);
+    if (config.emulators) sdk.functionsSdk.connectFunctionsEmulator(functions, "127.0.0.1", 15001);
+    const call = (name, data) => sdk.functionsSdk.httpsCallable(functions, name)(data)
+      .then((result) => result.data);
+    let cloudTransport = null;
+    return Object.freeze({
+      ...authClient,
+      get currentUser() { return authClient.currentUser; },
+      getAccess: () => call("getOrganizerAccess"),
+      listOrganizers: () => call("listOrganizers"),
+      manageOrganizer: (action, email) => call("manageOrganizer", { action, email }),
+      claimInvitation: () => call("claimOrganizerInvitation"),
+      createCloudTransport() {
+        if (cloudTransport) return cloudTransport;
+        const sdkDatabase = sdk.databaseSdk;
+        const database = sdkDatabase.getDatabase(app);
+        if (config.emulators) sdkDatabase.connectDatabaseEmulator(database, "127.0.0.1", 19000);
+        const snapshot = sdkDatabase.ref(database, "badminton_app_v2/snapshot/private");
+        cloudTransport = Object.freeze({
+          async read() { return (await sdkDatabase.get(snapshot)).val(); },
+          async write(expected, next) {
+            try {
+              await call("saveTournamentSnapshot", { expectedRevision: expected, payload: next.payload });
+              return true;
+            } catch (error) {
+              if (error.code === "functions/aborted") return false;
+              throw error;
+            }
+          },
+          subscribe(onChange, onError) {
+            return sdkDatabase.onValue(snapshot, (value) => onChange(value.val()), onError);
+          }
+        });
+        return cloudTransport;
+      }
+    });
+  }
+
   window.TournamentFirebase = Object.freeze({
     initializeAuthenticationOnly,
+    initializeOrganizerAuthorization,
     getMissingAuthenticationConfiguration,
     getMissingConfiguration
   });
