@@ -3,10 +3,12 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/organizer-service.test.js tests/tournament-service.test.js tests/v2-model.test.js tests/v2-storage.test.js",
-    "test:emulators": "firebase emulators:exec --config firebase.emulator.json --project demo-badminton-v2 --only auth,database,functions \"node --test emulator-tests/authorization.test.js\""
+    "test:emulators": "firebase emulators:exec --config firebase.emulator.json --project demo-badminton-v2 --only auth,database,functions \"node --test emulator-tests/authorization.test.js\"",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "4.0.1",
+    "@playwright/test": "^1.65.1",
     "firebase": "11.10.0",
     "firebase-tools": "13.35.1",
     "node": "20.19.5"
