@@ -272,6 +272,7 @@ function renderTournaments() {
       <div class="list-actions">
         <button class="small-btn" type="button" data-action="select" data-id="${escapeHtml(tournament.id)}">Select</button>
         <button class="small-btn" type="button" data-action="edit" data-id="${escapeHtml(tournament.id)}">Edit</button>
+        <button class="small-btn" type="button" data-action="export-fixtures-pdf" data-id="${escapeHtml(tournament.id)}">Save tournament PDF</button>
       </div>
     </article>
   `).join("");
@@ -487,9 +488,20 @@ document.getElementById("tournament-list").addEventListener("click", (event) => 
   const tournament = v2Store.tournaments[button.dataset.id];
   if (!tournament) return;
 
+  if (button.dataset.action === "export-fixtures-pdf") {
+    const errorElement = document.getElementById("tournament-fixture-pdf-error");
+    errorElement.textContent = "";
+    try {
+      printFixturePdf(tournament);
+    } catch (error) {
+      errorElement.textContent = `Fixture PDF export failed: ${error.message}`;
+    }
+    return;
+  }
+
   if (button.dataset.action === "edit") {
     openTournamentForm(tournament);
-  } else {
+  } else if (button.dataset.action === "select") {
     selectedTournamentId = tournament.id;
     selectedCategoryId = null;
     renderTournaments();
@@ -555,6 +567,7 @@ function renderCategories() {
       <div class="list-actions">
         <button class="small-btn" type="button" data-category-action="select" data-category-id="${escapeHtml(category.id)}">Select</button>
         <button class="small-btn" type="button" data-category-action="edit" data-category-id="${escapeHtml(category.id)}">Edit</button>
+        <button class="small-btn" type="button" data-category-action="export-fixtures-pdf" data-category-id="${escapeHtml(category.id)}">Save fixture PDF</button>
       </div>
     </article>
   `).join("");
@@ -614,9 +627,19 @@ document.getElementById("category-list").addEventListener("click", (event) => {
   if (!tournament) return;
   const category = tournament.categories[button.dataset.categoryId];
   if (!category) return;
+  if (button.dataset.categoryAction === "export-fixtures-pdf") {
+    const errorElement = document.getElementById("category-fixture-pdf-error");
+    errorElement.textContent = "";
+    try {
+      printFixturePdf(tournament, category.id);
+    } catch (error) {
+      errorElement.textContent = `Fixture PDF export failed: ${error.message}`;
+    }
+    return;
+  }
   if (button.dataset.categoryAction === "edit") {
     openCategoryForm(category);
-  } else {
+  } else if (button.dataset.categoryAction === "select") {
     selectedCategoryId = category.id;
     renderParticipants();
     renderGroups();
@@ -1636,6 +1659,21 @@ function downloadTextFile(fileName, text, mimeType) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function printFixturePdf(tournament, categoryId = null) {
+  const documentHtml = TournamentFixturePdf.toHtml(tournament, categoryId);
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) throw new Error("Allow pop-ups to save the fixture PDF.");
+  printWindow.document.open();
+  printWindow.document.write(documentHtml);
+  printWindow.document.close();
+  printWindow.document.getElementById("print-fixture-document")
+    .addEventListener("click", () => printWindow.print());
+  printWindow.focus();
+  printWindow.setTimeout(() => {
+    if (!printWindow.closed) printWindow.print();
+  }, 150);
 }
 
 document.getElementById("export-backup").addEventListener("click", async () => {
