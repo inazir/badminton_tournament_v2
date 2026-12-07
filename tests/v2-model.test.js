@@ -751,6 +751,230 @@ test("standings mark only saved playoff qualifiers for singles and doubles", () 
   }
 });
 
+test("complete singles tournament workflow: creation to champion via top-4 playoff", () => {
+  const category = model.createCategory({ name: "Open Singles", type: "singles" });
+  category.scoring = { ...bestOfThree, gamesPerMatch: 1, gamePointsToWin: 15, winningMargin: 2, maxPoints: null };
+
+  category.participants = Object.fromEntries(["a", "b", "c", "d"].map((id, index) => [
+    id, { id, name: `Player ${String.fromCharCode(65 + index)}` }
+  ]));
+
+  category.groups = {
+    "group-a": { id: "group-a", name: "Group A", entrantIds: ["a", "b", "c", "d"] }
+  };
+  category.groupConfig = { groupCount: 1, groupSize: 4, allocationMethod: "manual", approved: true };
+  category.fixtures = { type: "round-robin", roundRobinType: "single", groups: { "group-a": { rounds: 3, byes: [] } } };
+
+  const schedule = model.generateRoundRobin(category.groups["group-a"], "single");
+  category.matches = Object.fromEntries(schedule.matches.map((match) => [match.id, match]));
+
+  const results = {
+    "a-b": ["15", "10"], "c-d": ["15", "12"],
+    "a-c": ["15", "8"],  "b-d": ["15", "11"],
+    "a-d": ["15", "13"], "b-c": ["15", "9"]
+  };
+  Object.values(category.matches).forEach((match) => {
+    const key = [match.t1, match.t2].sort().join("-");
+    const [s1, s2] = results[key];
+    match.games = [{ s1, s2 }];
+  });
+
+  const standings = model.calculateStandings(category, category.groups["group-a"]);
+  assert.equal(standings.length, 4);
+  assert.equal(standings.every((entry) => entry.played === 3), true);
+
+  category.playoffFormat = "top-4";
+  category.qualification.qualifyingPositions = 1;
+  const qualifierIds = standings.map((entry) => entry.id);
+  category.playoffs = model.generatePlayoffBracket(qualifierIds, "top-4", category.scoring);
+
+  const q1 = category.playoffs.matches.Q1;
+  const el = category.playoffs.matches.EL;
+  q1.games = [{ s1: "15", s2: "10" }];
+  el.games = [{ s1: "12", s2: "15" }];
+  category.playoffs.matches.Q2.games = [{ s1: "15", s2: "8" }];
+  category.playoffs.matches.FINAL.games = [{ s1: "15", s2: "11" }];
+  assert.equal(model.getPlayoffWinner(category.playoffs, category.playoffs.matches.FINAL), "a");
+
+  const result = model.getLeagueResult(category);
+  assert.equal(result.status, "complete");
+  assert.equal(result.championId, "a");
+});
+
+test("complete doubles tournament workflow: teams to semifinal champion", () => {
+  const category = model.createCategory({ name: "Doubles Open", type: "doubles" });
+  category.scoring = { ...bestOfThree, gamesPerMatch: 1, gamePointsToWin: 15, winningMargin: 0, maxPoints: null };
+
+  category.participants = Object.fromEntries(["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"].map((id, index) => [
+    id, { id, name: `Player ${index + 1}` }
+  ]));
+  category.teams = {
+    "team-a": { id: "team-a", name: "Team Alpha", playerIds: ["p1", "p2"] },
+    "team-b": { id: "team-b", name: "Team Bravo", playerIds: ["p3", "p4"] },
+    "team-c": { id: "team-c", name: "Team Charlie", playerIds: ["p5", "p6"] },
+    "team-d": { id: "team-d", name: "Team Delta", playerIds: ["p7", "p8"] }
+  };
+
+  category.groups = { "group-a": { id: "group-a", name: "Group A", entrantIds: ["team-a", "team-b", "team-c", "team-d"] } };
+  category.groupConfig = { groupCount: 1, groupSize: 4, allocationMethod: "manual", approved: true };
+  category.fixtures = { type: "round-robin", roundRobinType: "single", groups: { "group-a": { rounds: 3, byes: [] } } };
+
+  const schedule = model.generateRoundRobin(category.groups["group-a"], "single");
+  category.matches = Object.fromEntries(schedule.matches.map((match) => [match.id, match]));
+  const doublesResults = {
+    "team-a-team-b": ["15", "10"], "team-c-team-d": ["15", "12"],
+    "team-a-team-c": ["15", "8"],  "team-b-team-d": ["15", "11"],
+    "team-a-team-d": ["15", "14"], "team-b-team-c": ["15", "9"]
+  };
+  Object.values(category.matches).forEach((match) => {
+    const key = [match.t1, match.t2].sort().join("-");
+    const [s1, s2] = doublesResults[key];
+    match.games = [{ s1, s2 }];
+  });
+
+  const standings = model.calculateStandings(category, category.groups["group-a"]);
+  assert.equal(standings.length, 4);
+  assert.equal(standings.every((entry) => entry.played === 3), true);
+
+  category.playoffFormat = "semifinal";
+  category.qualification.qualifyingPositions = 1;
+  const qualifierIds = standings.map((entry) => entry.id);
+  category.playoffs = model.generatePlayoffBracket(qualifierIds, "semifinal", category.scoring);
+
+  category.playoffs.matches.R1M1.games = [{ s1: "15", s2: "10" }];
+  category.playoffs.matches.R1M2.games = [{ s1: "15", s2: "12" }];
+  category.playoffs.matches.R2M1.games = [{ s1: "15", s2: "13" }];
+
+  assert.equal(model.getPlayoffWinner(category.playoffs, category.playoffs.matches.R2M1), "team-a");
+
+  const result = model.getLeagueResult(category);
+  assert.equal(result.status, "complete");
+  assert.equal(result.championId, "team-a");
+});
+
+test("complete quarterfinal workflow: eight qualifiers to champion", () => {
+  const category = model.createCategory({ name: "Championship", type: "singles" });
+  category.scoring = { ...bestOfThree, gamesPerMatch: 1, gamePointsToWin: 15, winningMargin: 0, maxPoints: null };
+
+  category.participants = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [
+    `seed-${index + 1}`, { id: `seed-${index + 1}`, name: `Seed ${index + 1}` }
+  ]));
+
+  category.groups = { "group-a": { id: "group-a", name: "Group A", entrantIds: Object.keys(category.participants) } };
+  category.groupConfig = { groupCount: 1, groupSize: 8, allocationMethod: "manual", approved: true };
+  category.fixtures = { type: "round-robin", roundRobinType: "single", groups: { "group-a": { rounds: 7, byes: [] } } };
+
+  const qualifierIds = Object.keys(category.participants);
+  category.playoffFormat = "quarterfinal";
+  category.qualification.qualifyingPositions = 1;
+  category.playoffs = model.generatePlayoffBracket(qualifierIds, "quarterfinal", category.scoring);
+
+  assert.equal(category.playoffs.format, "quarterfinal");
+  assert.equal(Object.keys(category.playoffs.matches).length, 7);
+
+  const matches = Object.values(category.playoffs.matches).sort((left, right) => left.round - right.round);
+  matches.forEach((match) => {
+    const first = model.resolvePlayoffParticipant(category.playoffs, match.t1);
+    const second = model.resolvePlayoffParticipant(category.playoffs, match.t2);
+    if (first && second) match.games = [{ s1: "15", s2: "12" }];
+  });
+
+  const final = matches.reduce((latest, match) => !latest || match.round > latest.round ? match : latest, null);
+  assert.ok(model.getPlayoffWinner(category.playoffs, final));
+  assert.equal(matches.length, 7);
+});
+
+test("single-elimination with byes: five qualifiers produce valid bracket", () => {
+  const scoring = { ...bestOfThree, gamesPerMatch: 1, gamePointsToWin: 15, winningMargin: 0, maxPoints: null };
+  const bracket = model.generatePlayoffBracket(["s1", "s2", "s3", "s4", "s5"], "single-elimination", scoring);
+
+  assert.equal(Object.keys(bracket.matches).length, 7);
+
+  const r1 = Object.values(bracket.matches).filter((m) => m.round === 1);
+  const r2 = Object.values(bracket.matches).filter((m) => m.round === 2);
+  const final = Object.values(bracket.matches).filter((m) => m.round === 3);
+
+  assert.equal(r1.length, 4);
+  assert.equal(r2.length, 2);
+  assert.equal(final.length, 1);
+
+  const realR1 = r1.filter((m) => m.t1 !== null && m.t2 !== null);
+  assert.equal(realR1.length, 1);
+  realR1.forEach((match) => { match.games = [{ s1: "15", s2: "10" }]; });
+
+  // Resolve round 2 participants
+  r2.forEach((match) => {
+    const first = model.resolvePlayoffParticipant(bracket, match.t1);
+    const second = model.resolvePlayoffParticipant(bracket, match.t2);
+    if (first && second) match.games = [{ s1: "15", s2: "10" }];
+  });
+
+  const finalMatch = final[0];
+  const fFirst = model.resolvePlayoffParticipant(bracket, finalMatch.t1);
+  const fSecond = model.resolvePlayoffParticipant(bracket, finalMatch.t2);
+  assert.ok(fFirst);
+  assert.ok(fSecond);
+
+  finalMatch.games = [{ s1: "15", s2: "10" }];
+  assert.ok(model.getPlayoffWinner(bracket, finalMatch));
+});
+
+test("match result editing recalculates standings and changes champion", () => {
+  const category = model.createCategory({ name: "Editable", type: "singles" });
+  category.scoring = { ...bestOfThree, gamesPerMatch: 1, gamePointsToWin: 15, winningMargin: 0, maxPoints: null };
+
+  category.participants = {
+    a: { id: "a", name: "Player A" },
+    b: { id: "b", name: "Player B" },
+    c: { id: "c", name: "Player C" },
+    d: { id: "d", name: "Player D" }
+  };
+  category.groups = { "group-a": { id: "group-a", entrantIds: ["a", "b", "c", "d"] } };
+  category.groupConfig = { groupCount: 1, groupSize: 4, allocationMethod: "manual", approved: true };
+  category.fixtures = { type: "round-robin", roundRobinType: "single", groups: { "group-a": { rounds: 3, byes: [] } } };
+
+  category.matches = {
+    "ab": { groupId: "group-a", leg: 1, round: 1, t1: "a", t2: "b", games: [{ s1: "15", s2: "10" }] },
+    "cd": { groupId: "group-a", leg: 1, round: 1, t1: "c", t2: "d", games: [{ s1: "15", s2: "12" }] },
+    "ac": { groupId: "group-a", leg: 1, round: 2, t1: "a", t2: "c", games: [{ s1: "15", s2: "8" }] },
+    "bd": { groupId: "group-a", leg: 1, round: 2, t1: "b", t2: "d", games: [{ s1: "15", s2: "11" }] },
+    "ad": { groupId: "group-a", leg: 1, round: 3, t1: "a", t2: "d", games: [{ s1: "15", s2: "14" }] },
+    "bc": { groupId: "group-a", leg: 1, round: 3, t1: "b", t2: "c", games: [{ s1: "15", s2: "9" }] }
+  };
+
+  let standings = model.calculateStandings(category, category.groups["group-a"]);
+  assert.equal(standings[0].id, "a");
+
+  category.matches["ab"].games = [{ s1: "10", s2: "15" }];
+  standings = model.calculateStandings(category, category.groups["group-a"]);
+  assert.equal(standings.find((e) => e.id === "a").wins, 2);
+  assert.equal(standings.find((e) => e.id === "b").wins, 3);
+});
+
+test("tournament status transitions are valid", () => {
+  const tournament = model.createTournament({ id: "status-test", name: "Status Tournament" });
+  assert.equal(tournament.status, "draft");
+
+  for (const status of ["draft", "published", "completed", "archived"]) {
+    const updated = model.createTournament({ ...tournament, status });
+    assert.equal(updated.status, status);
+  }
+
+  const invalid = model.createTournament({ ...tournament, status: "cancelled" });
+  assert.equal(invalid.status, "draft");
+});
+
+test("category locking prevents structural changes", () => {
+  const category = model.createCategory({ name: "Locked Category", type: "singles" });
+  category.participants = { a: { id: "a", name: "A" }, b: { id: "b", name: "B" } };
+
+  category.locked = true;
+  assert.equal(category.locked, true);
+
+  const unlocked = model.createCategory({ name: "Unlocked", type: "singles" });
+  assert.equal(unlocked.locked, false);
+});
+
 test("tournament CSV export includes standings and schedules with safe spreadsheet cells", () => {
   const tournament = model.createTournament({ name: '=Cup, "Final"', status: "completed" });
   const category = model.createCategory({ name: "Singles", type: "singles" });

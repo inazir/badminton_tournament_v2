@@ -29,6 +29,16 @@
   </nav>
 
   <main>
+    <section id="scorer-portal" hidden>
+      <div class="card">
+        <h2>Scorer workspace</h2>
+        <p id="scorer-status" class="context-text" role="status"></p>
+        <button id="request-scorer-access" class="primary-btn" type="button" hidden>Request scorer access</button>
+        <p id="scorer-error" class="form-error" role="alert"></p>
+        <div id="scorer-tournaments"></div>
+      </div>
+    </section>
+
     <section id="dashboard" class="tab-content">
       <div class="card">
         <div class="section-heading">
@@ -108,7 +118,7 @@
             <button id="google-sign-out" class="secondary-btn" type="button" hidden>Sign out</button>
           </div>
         </div>
-        <p id="auth-status" class="context-text" role="status">Firebase Authentication is not configured. LocalStorage remains active.</p>
+        <p id="auth-status" class="context-text" role="status">Supabase Authentication is not configured. LocalStorage remains active.</p>
         <p id="auth-identity" class="context-text" hidden></p>
         <p id="auth-error" class="form-error" role="alert"></p>
         <p id="auth-mode" class="context-text">Temporary authentication-only mode. Organizer authorization is not configured; tournament data remains stored locally on this device.</p>
@@ -121,18 +131,36 @@
         <p id="cloud-error" class="form-error" role="alert"></p>
       </div>
       <section id="organizer-management" class="card" hidden>
-        <h2>Organizer Management</h2>
-        <p id="primary-owner-label" class="context-text">Primary Owner: iqbalnazirsumon@gmail.com (permanent)</p>
-        <form id="organizer-form" class="entity-form">
-          <label>Google account email
-            <input id="organizer-email" type="email" required autocomplete="off" maxlength="254" disabled>
-          </label>
-          <p id="organizer-error" class="form-error" role="alert"></p>
-          <div class="form-actions">
-            <button id="add-organizer" class="primary-btn" type="submit" disabled>Add organizer</button>
-          </div>
-        </form>
-        <div id="organizer-list" class="empty-state">Organizer list is unavailable until Firebase is configured.</div>
+        <div id="primary-owner-management" hidden>
+          <h2>Organizer Management</h2>
+          <p id="primary-owner-label" class="context-text">Primary Owner: iqbalnazirsumon@gmail.com (permanent)</p>
+          <form id="organizer-form" class="entity-form">
+            <label>Google account email
+              <input id="organizer-email" type="email" required autocomplete="off" maxlength="254" disabled>
+            </label>
+            <p id="organizer-error" class="form-error" role="alert"></p>
+            <div class="form-actions">
+              <button id="add-organizer" class="primary-btn" type="submit" disabled>Add organizer</button>
+            </div>
+          </form>
+          <div id="organizer-list" class="empty-state">Organizer list is unavailable until Supabase is configured.</div>
+        </div>
+        <div id="scorer-management" hidden>
+          <h2>Scorer Access</h2>
+          <form id="scorer-invite-form" class="entity-form">
+            <label>Google account email
+              <input id="scorer-email" type="email" required autocomplete="off" maxlength="254">
+            </label>
+            <label>Assigned tournaments
+              <select id="scorer-tournament-ids" multiple required size="4"></select>
+            </label>
+            <p id="scorer-management-error" class="form-error" role="alert"></p>
+            <div class="form-actions">
+              <button class="primary-btn" type="submit">Invite scorer</button>
+            </div>
+          </form>
+          <div id="scorer-management-list" class="empty-state">Scorer access is unavailable.</div>
+        </div>
       </section>
     </section>
 
@@ -323,8 +351,9 @@
   <script src="v2-storage.js"></script>
   <script src="v2-repository.js"></script>
   <script src="v2-export.js"></script>
-  <script src="firebase-config.js"></script>
-  <script src="v2-firebase.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
+  <script src="v2-supabase.js"></script>
   <script src="v2-app.js"></script>
 </body>
 </html>

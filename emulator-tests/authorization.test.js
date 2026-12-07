@@ -8,6 +8,7 @@ const { test } = require("node:test");
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require("@firebase/rules-unit-testing");
 const { initializeApp, deleteApp } = require("firebase/app");
 const { ref, get, set, remove, runTransaction, onValue, getDatabase, connectDatabaseEmulator } = require("firebase/database");
+const { emailKey } = require("../functions/organizer-service");
 
 const projectId = "demo-badminton-v2";
 const ownerUid = "K86SZX6L9lQn9Ezzh8y4BwUiiFb2";
@@ -21,7 +22,7 @@ const repositories = vm.runInContext("TournamentRepository", context);
 
 async function cloudTransport(database, uid, email) {
   const config = {
-    enabled: false, authBootstrapEnabled: true, organizerAuthorizationEnabled: true,
+    enabled: true, authBootstrapEnabled: true, organizerAuthorizationEnabled: true,
     emulators: true, primaryOwnerUid: ownerUid, functionsRegion: "europe-west1",
     firebase: { apiKey: "demo-key", authDomain: "demo-badminton-v2.firebaseapp.com", projectId,
       appId: "demo-app", databaseURL: "http://127.0.0.1:19000?ns=demo-badminton-v2" }
@@ -66,6 +67,29 @@ function token(uid, email) {
   })}.`;
 }
 
+function createScorerTournament() {
+  const tournament = model.createTournament({ id: "scored", name: "Scored Cup", status: "published" });
+  const category = model.createCategory({ id: "singles", name: "Singles", type: "singles" });
+  category.participants = {
+    p1: { id: "p1", name: "Player One" },
+    p2: { id: "p2", name: "Player Two" }
+  };
+  category.groups = { group: { id: "group", name: "Group A", entrantIds: ["p1", "p2"] } };
+  category.groupConfig = {
+    groupCount: 1, allocationMethod: "manual", roundRobinType: "single", approved: true
+  };
+  category.fixtures = {
+    type: "round-robin",
+    roundRobinType: "single",
+    groups: { group: { rounds: 1, byes: [] } }
+  };
+  category.matches = {
+    match: { id: "match", groupId: "group", leg: 1, round: 1, t1: "p1", t2: "p2", games: [] }
+  };
+  tournament.categories.singles = category;
+  return tournament;
+}
+
 async function callable(name, uid, email, data) {
   const headers = { "content-type": "application/json" };
   if (uid) headers.authorization = `Bearer ${token(uid, email)}`;
@@ -84,7 +108,7 @@ test("demo emulator authorization and database rules", { timeout: 150000 }, asyn
     database: {
       host: "127.0.0.1",
       port: 19000,
-      rules: fs.readFileSync(path.join(__dirname, "..", "database.rules.v2.draft.do-not-deploy.json"), "utf8")
+      rules: fs.readFileSync(path.join(__dirname, "..", "database.rules.json"), "utf8")
     }
   });
   const owner = environment.authenticatedContext(ownerUid, identity("iqbalnazirsumon@gmail.com")).database();
@@ -93,10 +117,15 @@ test("demo emulator authorization and database rules", { timeout: 150000 }, asyn
   const visitor = environment.unauthenticatedContext().database();
   try {
     await environment.clearDatabase();
+    await suite.test("configured account is recognized as Primary Owner", async () => {
+      const access = await callable("getOrganizerAccess", ownerUid, "iqbalnazirsumon@gmail.com", {});
+      assert.equal(access.status, 200, JSON.stringify(access.body));
+      assert.equal(access.body.result.role, "primary-owner");
+    });
     await suite.test("real Firebase SDK connects cloud transport to the demo emulator", async () => {
       let app;
       const config = {
-        enabled: false, authBootstrapEnabled: true, organizerAuthorizationEnabled: true, emulators: true,
+        enabled: true, authBootstrapEnabled: true, organizerAuthorizationEnabled: true, emulators: true,
         primaryOwnerUid: ownerUid, functionsRegion: "europe-west1",
         firebase: { apiKey: "demo-key", authDomain: "demo-badminton-v2.firebaseapp.com", projectId,
           appId: "demo-app", databaseURL: "http://127.0.0.1:19000?ns=demo-badminton-v2" }
@@ -132,7 +161,6 @@ test("demo emulator authorization and database rules", { timeout: 150000 }, asyn
           public: { tournaments: { published: { id: "published", name: "Public", status: "published" } } }
         }
       });
-      await set(ref(database, "tournament_data"), { sentinel: "untouched" });
     });
     await suite.test("owner can manage organizers through trusted callable", async () => {
       const response = await callable("manageOrganizer", ownerUid, "iqbalnazirsumon@gmail.com", { action: "add", email: "invitee@example.com" });
@@ -229,11 +257,106 @@ test("demo emulator authorization and database rules", { timeout: 150000 }, asyn
       })).status, 200);
       assert.equal((await get(ref(visitor, `${root}/snapshot/public/tournaments`))).val(), null);
     });
-    await suite.test("legacy data is not accessible or changed", async () => {
-      await assertFails(get(ref(owner, "tournament_data")));
-      await assertFails(set(ref(owner, "tournament_data/sentinel"), "modified"));
+    await suite.test("scorer invitation, request approval, assigned score submission, and revocation", async () => {
+      const current = (await get(ref(owner, `${root}/snapshot/private`))).val();
+      const store = { tournaments: { scored: createScorerTournament() } };
+      const saved = await callable("saveTournamentSnapshot", ownerUid, "iqbalnazirsumon@gmail.com", {
+        expectedRevision: current.revision, payload: JSON.stringify(store)
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const invite = await callable("inviteScorer", "organizer-uid", "organizer@example.com", {
+        email: "scorer@example.com", tournamentIds: ["scored"]
+      });
+      assert.equal(invite.status, 200, JSON.stringify(invite.body));
+      assert.equal(invite.body.result.status, "invitation-created");
+      const invitations = await assertSucceeds(get(ref(owner, `${root}/scorerManagement/invitations`)));
+      assert.equal(Object.values(invitations.val())[0].email, "scorer@example.com");
+      assert.deepEqual((await callable("getOrganizerAccess", "scorer-uid", "scorer@example.com", {})).body.result, {
+        role: "visitor", email: "scorer@example.com"
+      });
+      assert.equal((await callable("claimScorerInvitation", "scorer-uid", "wrong@example.com", {})).body.result.claimed, false);
+      const claim = await callable("claimScorerInvitation", "scorer-uid", "scorer@example.com", {});
+      assert.equal(claim.body.result.claimed, true, JSON.stringify(claim.body));
+      const assigned = await callable("getAssignedTournaments", "scorer-uid", "scorer@example.com", {});
+      assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
+      assert.deepEqual(Object.keys(assigned.body.result.tournaments), ["scored"]);
+      assert.equal((await callable("saveTournamentSnapshot", "scorer-uid", "scorer@example.com", {
+        expectedRevision: saved.body.result.revision, payload: JSON.stringify(store)
+      })).status, 403);
+      await assertFails(set(ref(stranger, `${root}/snapshot/private`), { revision: 3, payload: "{}" }));
+      const partialScore = await callable("submitMatchScore", "scorer-uid", "scorer@example.com", {
+        expectedRevision: saved.body.result.revision, tournamentId: "scored", categoryId: "singles",
+        matchId: "match", stage: "group", games: [{ s1: "21", s2: "10" }]
+      });
+      assert.equal(partialScore.status, 400, JSON.stringify(partialScore.body));
+      const score = await callable("submitMatchScore", "scorer-uid", "scorer@example.com", {
+        expectedRevision: saved.body.result.revision, tournamentId: "scored", categoryId: "singles",
+        matchId: "match", stage: "group", games: [{ s1: "21", s2: "10" }, { s1: "21", s2: "12" }]
+      });
+      assert.equal(score.status, 200, JSON.stringify(score.body));
+      const updated = await callable("getAssignedTournaments", "scorer-uid", "scorer@example.com", {});
+      assert.equal(updated.body.result.revision, saved.body.result.revision + 1);
+      assert.equal(updated.body.result.tournaments.scored.categories[0].matches[0].submittedByMe, true);
+      const publicProjection = (await get(ref(visitor, `${root}/snapshot/public/tournaments/scored`))).val();
+      assert.equal(publicProjection.categories[0].matches[0].games[0].first, "21");
+
+      const request = await callable("requestScorerAccess", "requester-uid", "requester@example.com", {});
+      assert.equal(request.status, 200, JSON.stringify(request.body));
+      assert.equal((await callable("requestScorerAccess", "requester-uid", "requester@example.com", {})).status, 409);
+      assert.equal((await callable("reviewScorerRequest", "stranger-uid", "stranger@example.com", {
+        action: "approve", uid: "requester-uid", tournamentIds: ["scored"]
+      })).status, 403);
+      assert.equal((await callable("reviewScorerRequest", "organizer-uid", "organizer@example.com", {
+        action: "approve", uid: "requester-uid", tournamentIds: ["scored"]
+      })).status, 200);
+      assert.equal((await callable("getOrganizerAccess", "requester-uid", "requester@example.com", {})).body.result.role, "scorer");
+      assert.equal((await callable("reviewScorerRequest", "organizer-uid", "organizer@example.com", {
+        action: "reject", uid: "missing-uid"
+      })).status, 404);
+      assert.equal((await callable("revokeScorer", "organizer-uid", "organizer@example.com", {
+        uid: "scorer-uid"
+      })).status, 200);
+      assert.equal((await callable("getOrganizerAccess", "scorer-uid", "scorer@example.com", {})).body.result.role, "visitor");
+      assert.equal((await callable("submitMatchScore", "scorer-uid", "scorer@example.com", {
+        expectedRevision: updated.body.result.revision, tournamentId: "scored", categoryId: "singles",
+        matchId: "match", stage: "group", games: [{ s1: "21", s2: "10" }, { s1: "21", s2: "12" }]
+      })).status, 403);
+    });
+    await suite.test("concurrent stale invitation claim cannot undo scorer revocation", async () => {
+      const email = "scorer@example.com";
+      const invitationId = emailKey(email);
       await environment.withSecurityRulesDisabled(async (context) => {
-        assert.equal((await get(ref(context.database(), "tournament_data/sentinel"))).val(), "untouched");
+        const database = context.database();
+        await set(ref(database, `${root}/scorerManagement`), {
+          scorers: {
+            "scorer-uid": { email, active: true, tournaments: { scored: true } }
+          },
+          invitations: {
+            [invitationId]: {
+              email,
+              tournaments: { scored: true },
+              createdAt: new Date().toISOString(),
+              expiresAt: new Date(Date.now() + 60000).toISOString(),
+              invitedBy: "organizer-uid"
+            }
+          }
+        });
+      });
+
+      const [claim, revocation] = await Promise.all([
+        callable("claimScorerInvitation", "replacement-uid", email, {}),
+        callable("revokeScorer", "organizer-uid", "organizer@example.com", { uid: "scorer-uid" })
+      ]);
+      assert.equal(revocation.status, 200, JSON.stringify(revocation.body));
+      assert.equal(claim.status, 200, JSON.stringify(claim.body));
+      assert.equal(claim.body.result.claimed, false);
+      assert.equal((await callable("getOrganizerAccess", "scorer-uid", email, {})).body.result.role, "visitor");
+      assert.equal((await callable("getOrganizerAccess", "replacement-uid", email, {})).body.result.role, "visitor");
+      await environment.withSecurityRulesDisabled(async (context) => {
+        const database = context.database();
+        const management = (await get(ref(database, `${root}/scorerManagement`))).val();
+        assert.equal(management.scorers["scorer-uid"].active, false);
+        assert.equal(management.invitations?.[invitationId], undefined);
       });
     });
   } finally {

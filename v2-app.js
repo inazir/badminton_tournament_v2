@@ -9,6 +9,10 @@ const localRepository = TournamentRepository.createLocalStorageRepository();
 let v2Repository = localRepository;
 let unsubscribeCloud = null;
 let pendingCloudRevision = null;
+let scorerWorkspace = null;
+let organizerAuthVersion = 0;
+let unsubscribeScorerUpdates = null;
+let unsubscribeScorerRevocation = null;
 
 function updateStorageStatus(message, hasError = false) {
   const status = document.getElementById("sync-status");
@@ -26,8 +30,17 @@ function markCloudStale() {
   updateStorageStatus("Cloud data changed or access was lost. Export a backup of unsaved changes, then reload cloud or switch to local.", true);
 }
 
+function describeCloudError(error) {
+  const message = error && error.message ? error.message : "Unknown cloud error.";
+  if (error && error.category === "auth") return `Cloud authentication failed: ${message} Sign in again.`;
+  if (error && error.category === "permission") return `Cloud access was denied: ${message}`;
+  if (error && error.category === "schema") return `Cloud schema mismatch: ${message} Reload after the database is updated.`;
+  if (error && error.category === "network") return `Cloud connection failed: ${message} Retry when the network recovers.`;
+  return message;
+}
+
 function updateCloudControls() {
-  const allowed = Boolean(firebaseAuth?.createCloudTransport && firebaseAuth.currentUser
+  const allowed = Boolean(supabaseAuth?.createCloudTransport && supabaseAuth.currentUser
     && ["primary-owner", "organizer"].includes(organizerRole));
   const cloud = v2Repository !== localRepository;
   document.getElementById("cloud-controls").hidden = !allowed && !cloud;
@@ -38,6 +51,49 @@ function updateCloudControls() {
   if (allowed || cloud) document.getElementById("auth-mode").textContent = cloud
     ? "Cloud storage selected. Local data remains on this device."
     : "Local storage selected.";
+}
+
+async function loadCloudForUser(user, version = organizerAuthVersion) {
+  if (!user || supabaseAuth?.currentUser !== user
+      || !["primary-owner", "organizer"].includes(organizerRole)
+      || v2Repository !== localRepository) return;
+  savingInProgress = true;
+  const error = document.getElementById("cloud-error");
+  try {
+    const repository = TournamentRepository.createCloudRepository(supabaseAuth.createCloudTransport());
+    const store = await repository.load();
+    if (supabaseAuth.currentUser !== user || version !== organizerAuthVersion
+        || !["primary-owner", "organizer"].includes(organizerRole)) return;
+    if (unsubscribeCloud) unsubscribeCloud();
+    v2Repository = repository;
+    v2Store = store;
+    lastPersistedStore = cloneStore(store);
+    storageReady = true;
+    selectedTournamentId = null;
+    selectedCategoryId = null;
+    unsubscribeCloud = repository.subscribe((snapshot) => {
+      if (v2Repository !== repository) return;
+      if (savingInProgress) pendingCloudRevision = snapshot.revision;
+      else if (snapshot.revision !== repository.getRevision()) markCloudStale();
+    }, (error) => {
+      if (v2Repository === repository) {
+        if (error && error.category === "revision-conflict") markCloudStale();
+        else if (error) document.getElementById("cloud-error").textContent = describeCloudError(error);
+      }
+    });
+    error.textContent = "";
+    updateStorageStatus("Cloud tournament data loaded");
+    updateCloudControls();
+    renderApplication();
+  } catch (failure) {
+    if (version === organizerAuthVersion) error.textContent = `Unable to load cloud data: ${describeCloudError(failure)}`;
+  } finally {
+    savingInProgress = false;
+    if (v2Repository !== localRepository && pendingCloudRevision !== null) {
+      if (pendingCloudRevision !== v2Repository.getRevision()) markCloudStale();
+      pendingCloudRevision = null;
+    }
+  }
 }
 
 async function switchToLocal() {
@@ -55,38 +111,7 @@ async function switchToLocal() {
 
 document.getElementById("use-local").addEventListener("click", switchToLocal);
 document.getElementById("use-cloud").addEventListener("click", async () => {
-  if (!firebaseAuth?.currentUser || !["primary-owner", "organizer"].includes(organizerRole)) return;
-  savingInProgress = true;
-  const user = firebaseAuth.currentUser;
-  const error = document.getElementById("cloud-error");
-  try {
-    const repository = TournamentRepository.createCloudRepository(firebaseAuth.createCloudTransport());
-    const store = await repository.load();
-    if (firebaseAuth.currentUser !== user || !["primary-owner", "organizer"].includes(organizerRole)) return;
-    v2Repository = repository;
-    v2Store = store;
-    lastPersistedStore = cloneStore(store);
-    storageReady = true;
-    selectedTournamentId = null;
-    selectedCategoryId = null;
-    unsubscribeCloud = repository.subscribe((snapshot) => {
-      if (v2Repository !== repository) return;
-      if (savingInProgress) pendingCloudRevision = snapshot.revision;
-      else markCloudStale();
-    }, () => { if (v2Repository === repository) markCloudStale(); });
-    error.textContent = "";
-    updateStorageStatus("Cloud tournament data loaded");
-    updateCloudControls();
-    renderApplication();
-  } catch (failure) {
-    error.textContent = `Unable to load cloud data: ${failure.message}`;
-  } finally {
-    savingInProgress = false;
-    if (v2Repository !== localRepository && pendingCloudRevision !== null) {
-      if (pendingCloudRevision !== v2Repository.getRevision()) markCloudStale();
-      pendingCloudRevision = null;
-    }
-  }
+  await loadCloudForUser(supabaseAuth?.currentUser);
 });
 
 document.getElementById("reload-cloud").addEventListener("click", async () => {
@@ -104,7 +129,10 @@ document.getElementById("reload-cloud").addEventListener("click", async () => {
     updateStorageStatus("Cloud tournament data loaded");
     renderApplication();
   } catch (error) {
-    if (repository === v2Repository) markCloudStale();
+    if (repository === v2Repository) {
+      if (error && error.category === "revision-conflict") markCloudStale();
+      else document.getElementById("cloud-error").textContent = describeCloudError(error);
+    }
   } finally {
     savingInProgress = false;
     if (repository === v2Repository && pendingCloudRevision !== null) {
@@ -121,7 +149,7 @@ document.getElementById("import-local-cloud").addEventListener("click", async ()
   savingInProgress = true;
   try {
     const localStore = await localRepository.load();
-    if (repository !== v2Repository || !firebaseAuth?.currentUser
+    if (repository !== v2Repository || !supabaseAuth?.currentUser
         || !["primary-owner", "organizer"].includes(organizerRole)) return;
     const merged = await repository.mergeLocal(localStore);
     if (repository !== v2Repository) return;
@@ -131,7 +159,7 @@ document.getElementById("import-local-cloud").addEventListener("click", async ()
     updateStorageStatus("Local tournaments imported to cloud; local data was kept.");
     renderApplication();
   } catch (error) {
-    document.getElementById("cloud-error").textContent = error.message;
+    document.getElementById("cloud-error").textContent = describeCloudError(error);
     if (/changed on another device/.test(error.message)) markCloudStale();
   } finally {
     savingInProgress = false;
@@ -189,7 +217,7 @@ async function persistStore(store, successMessage, restoreOnFailure) {
       renderApplication();
     }
     if (conflict) storageReady = false;
-    updateStorageStatus(`Unable to save V2 data: ${error.message} Changes were not saved.`, true);
+    updateStorageStatus(`Unable to save V2 data: ${describeCloudError(error)} Changes were not saved.`, true);
     return false;
   } finally {
     savingInProgress = false;
@@ -215,7 +243,7 @@ async function persistImportedBackup(text) {
   } catch (error) {
     if (repository !== v2Repository) return false;
     if (repository !== localRepository && /changed on another device/.test(error.message)) storageReady = false;
-    updateStorageStatus(`Unable to import V2 backup: ${error.message} Existing data was kept.`, true);
+    updateStorageStatus(`Unable to import V2 backup: ${describeCloudError(error)} Existing data was kept.`, true);
     throw error;
   } finally {
     savingInProgress = false;
@@ -2265,69 +2293,201 @@ document.getElementById("team-list").addEventListener("click", (event) => {
   }
 });
 
-let firebaseAuth = null;
-let organizerAuthVersion = 0;
+let supabaseAuth = null;
 let organizerRole = "visitor";
+
+function setScorerMode(enabled) {
+  document.body.classList.toggle("scorer-mode", enabled);
+  document.getElementById("scorer-portal").hidden = !enabled;
+}
+
+function renderScorerManagement(data) {
+  const selector = document.getElementById("scorer-tournament-ids");
+  const tournaments = Object.values(v2Store.tournaments || {});
+  selector.innerHTML = tournaments.map((tournament) =>
+    `<option value="${escapeHtml(tournament.id)}">${escapeHtml(tournament.name)}</option>`
+  ).join("");
+  selector.disabled = !tournaments.length || v2Repository === localRepository;
+  document.getElementById("scorer-invite-form").querySelector("button[type='submit']").disabled = selector.disabled;
+
+  const entries = [
+    ...data.scorers.map((scorer) => `<div class="organizer-list-item">
+      <span>${escapeHtml(scorer.email)} · ${scorer.tournamentIds.length} tournaments</span>
+      <button class="small-btn" type="button" data-revoke-scorer="${escapeHtml(scorer.uid)}">Revoke</button>
+    </div>`),
+    ...data.invitations.map((invitation) => `<div class="organizer-list-item">
+      <span>${escapeHtml(invitation.email)} · invitation expires ${escapeHtml(invitation.expiresAt)}</span>
+    </div>`),
+    ...data.requests.map((request) => `<div class="organizer-list-item">
+      <span>${escapeHtml(request.email)} · access request</span>
+      <span class="form-actions">
+        <button class="small-btn" type="button" data-review-scorer="approve" data-scorer-uid="${escapeHtml(request.uid)}">Approve</button>
+        <button class="small-btn" type="button" data-review-scorer="reject" data-scorer-uid="${escapeHtml(request.uid)}">Reject</button>
+      </span>
+    </div>`)
+  ];
+  const list = document.getElementById("scorer-management-list");
+  list.className = entries.length ? "organizer-list" : "empty-state";
+  list.innerHTML = entries.join("") || "No scorer access, invitations, or requests.";
+}
+
+function renderScorerWorkspace(data) {
+  scorerWorkspace = data;
+  const tournaments = Object.values(data.tournaments || {});
+  const container = document.getElementById("scorer-tournaments");
+  container.innerHTML = tournaments.map((tournament) => `
+    <section class="scorer-match">
+      <h3>${escapeHtml(tournament.name)}</h3>
+      ${tournament.categories.map((category) => `
+        <h4>${escapeHtml(category.name)}</h4>
+        ${category.matches.map((match) => {
+          const label = [match.group, match.title, match.stage].filter(Boolean).join(" · ");
+          const canSubmit = !match.complete && match.first && match.second;
+          return `
+            <form class="scorer-match" data-score-tournament="${escapeHtml(tournament.id)}"
+              data-score-category="${escapeHtml(category.id)}" data-score-match="${escapeHtml(match.id)}"
+              data-score-stage="${escapeHtml(match.stage)}">
+              <h3>${escapeHtml(label || "Match")}: ${escapeHtml(match.first || "TBD")} vs ${escapeHtml(match.second || "TBD")}</h3>
+              <p class="context-text">${escapeHtml([match.time, match.court].filter(Boolean).join(" · "))}</p>
+              ${renderGameScoreRows({ games: match.games }, match.scoring, match.first, match.second)}
+              ${match.submittedByMe ? `<p class="context-text">Your score submitted ${escapeHtml(match.submittedAt)}.</p>` : ""}
+              <p class="match-error" data-scorer-match-error role="alert"></p>
+              ${canSubmit ? `<button class="primary-btn" type="submit">Submit completed score</button>`
+                : match.complete ? `<p class="match-summary">Result submitted.</p>` : ""}
+            </form>
+          `;
+        }).join("")}
+      `).join("")}
+    </section>
+  `).join("") || `<p class="empty-state">No tournaments are assigned to this scorer.</p>`;
+}
+
+async function loadScorerWorkspace(user, version = organizerAuthVersion) {
+  const data = await supabaseAuth.getAssignedTournaments();
+  if (supabaseAuth.currentUser !== user || version !== organizerAuthVersion || organizerRole !== "scorer") return;
+  renderScorerWorkspace(data);
+  document.getElementById("scorer-status").textContent =
+    `${Object.keys(data.tournaments).length} assigned tournament(s).`;
+}
 
 async function refreshOrganizerAccess(user) {
   const version = ++organizerAuthVersion;
+  if (unsubscribeScorerUpdates) unsubscribeScorerUpdates();
+  if (unsubscribeScorerRevocation) unsubscribeScorerRevocation();
+  unsubscribeScorerUpdates = null;
+  unsubscribeScorerRevocation = null;
   const section = document.getElementById("organizer-management");
   const error = document.getElementById("organizer-error");
   section.hidden = true;
+  document.getElementById("primary-owner-management").hidden = true;
+  document.getElementById("scorer-management").hidden = true;
+  setScorerMode(false);
   organizerRole = "visitor";
-  if (!user || !firebaseAuth?.getAccess) {
+  if (!user || !supabaseAuth?.getAccess) {
     if (v2Repository !== localRepository) await switchToLocal();
     updateCloudControls();
     return;
   }
   try {
-    let access = await firebaseAuth.getAccess();
+    let access = await supabaseAuth.getAccess();
     if (version !== organizerAuthVersion) return;
     if (access.role === "visitor") {
-      const result = await firebaseAuth.claimInvitation();
+      const scorerResult = await supabaseAuth.claimScorerInvitation();
       if (version !== organizerAuthVersion) return;
-      if (result.claimed) access = await firebaseAuth.getAccess();
+      if (scorerResult.claimed) access = await supabaseAuth.getAccess();
+      if (access.role === "visitor") {
+        const result = await supabaseAuth.claimInvitation();
+        if (version !== organizerAuthVersion) return;
+        if (result.claimed) access = await supabaseAuth.getAccess();
+      }
     }
     if (version !== organizerAuthVersion) return;
     organizerRole = access.role;
-    if (!["primary-owner", "organizer"].includes(access.role) && v2Repository !== localRepository) await switchToLocal();
+    if (["primary-owner", "organizer"].includes(access.role)) {
+      await loadCloudForUser(user, version);
+      if (version !== organizerAuthVersion) return;
+      section.hidden = false;
+      document.getElementById("scorer-management").hidden = false;
+      if (access.role === "primary-owner") {
+        document.getElementById("primary-owner-management").hidden = false;
+        const data = await supabaseAuth.listOrganizers();
+        if (version !== organizerAuthVersion) return;
+        const entries = [
+          ...data.organizers.map((organizer) => ({ ...organizer, pending: false })),
+          ...data.invitations.map((invitation) => ({ ...invitation, pending: true }))
+        ];
+        const list = document.getElementById("organizer-list");
+        list.className = entries.length ? "organizer-list" : "empty-state";
+        list.innerHTML = entries.length ? entries.map((entry) => `
+          <div class="organizer-list-item"><span>${escapeHtml(entry.email)}${entry.pending ? " (invited)" : ""}</span>
+          <button class="small-btn" type="button" data-remove-organizer="${escapeHtml(entry.email)}">Remove</button></div>
+        `).join("") : "No additional organizers.";
+        document.getElementById("organizer-email").disabled = false;
+        document.getElementById("add-organizer").disabled = false;
+      }
+      renderScorerManagement(await supabaseAuth.listScorerAccess());
+      document.getElementById("auth-status").textContent = `Supabase access: ${access.role}.`;
+      updateCloudControls();
+      error.textContent = "";
+      return;
+    }
+
+    if (v2Repository !== localRepository) await switchToLocal();
+    setScorerMode(Boolean(user));
+    document.getElementById("request-scorer-access").hidden = access.role !== "visitor";
+    document.getElementById("scorer-tournaments").innerHTML = "";
+    document.getElementById("scorer-error").textContent = "";
+    if (access.role === "scorer") {
+      document.getElementById("scorer-status").textContent = "Loading assigned tournaments…";
+      await loadScorerWorkspace(user, version);
+      if (version === organizerAuthVersion) {
+        unsubscribeScorerUpdates = supabaseAuth.subscribeScorerUpdates(
+          () => loadScorerWorkspace(user, version).catch((failure) => {
+            if (version === organizerAuthVersion) {
+              document.getElementById("scorer-error").textContent = failure.message;
+            }
+          }),
+          (failure) => {
+            if (version === organizerAuthVersion) {
+              document.getElementById("scorer-error").textContent = failure.message;
+            }
+          }
+        );
+        unsubscribeScorerRevocation = supabaseAuth.subscribeAccessRevocation(
+          () => refreshOrganizerAccess(user),
+          (failure) => {
+            if (version === organizerAuthVersion) {
+              document.getElementById("scorer-error").textContent = failure.message;
+            }
+          }
+        );
+      }
+    } else {
+      document.getElementById("scorer-status").textContent =
+        "No organizer access. Request scorer access to view assigned fixtures and submit scores.";
+    }
     updateCloudControls();
-    document.getElementById("auth-status").textContent = `Firebase access: ${access.role}.`;
-    if (access.role !== "primary-owner") return;
-    const data = await firebaseAuth.listOrganizers();
-    if (version !== organizerAuthVersion) return;
-    const entries = [
-      ...data.organizers.map((organizer) => ({ ...organizer, pending: false })),
-      ...data.invitations.map((invitation) => ({ ...invitation, pending: true }))
-    ];
-    const list = document.getElementById("organizer-list");
-    list.className = entries.length ? "organizer-list" : "empty-state";
-    list.innerHTML = entries.length ? entries.map((entry) => `
-      <div class="organizer-list-item"><span>${escapeHtml(entry.email)}${entry.pending ? " (invited)" : ""}</span>
-      <button class="small-btn" type="button" data-remove-organizer="${escapeHtml(entry.email)}">Remove</button></div>
-    `).join("") : "No additional organizers.";
-    document.getElementById("organizer-email").disabled = false;
-    document.getElementById("add-organizer").disabled = false;
-    error.textContent = "";
-    section.hidden = false;
+    document.getElementById("auth-status").textContent = `Supabase access: ${access.role}.`;
   } catch (failure) {
     if (version !== organizerAuthVersion) return;
     organizerRole = "visitor";
     if (v2Repository !== localRepository) await switchToLocal();
+    setScorerMode(Boolean(user));
+    document.getElementById("request-scorer-access").hidden = !user;
     updateCloudControls();
     document.getElementById("auth-error").textContent = `Unable to verify organizer access: ${failure.message}`;
   }
 }
 
 async function changeOrganizer(action, email) {
-  if (organizerRole !== "primary-owner" || !firebaseAuth?.currentUser) return;
+  if (organizerRole !== "primary-owner" || !supabaseAuth?.currentUser) return;
   const error = document.getElementById("organizer-error");
   const button = document.getElementById("add-organizer");
   button.disabled = true;
   try {
-    await firebaseAuth.manageOrganizer(action, email);
+    await supabaseAuth.manageOrganizer(action, email);
     document.getElementById("organizer-form").reset();
-    await refreshOrganizerAccess(firebaseAuth.currentUser);
+    await refreshOrganizerAccess(supabaseAuth.currentUser);
   } catch (failure) {
     error.textContent = `Organizer request failed: ${failure.message}`;
   } finally {
@@ -2347,7 +2507,104 @@ document.getElementById("organizer-list").addEventListener("click", (event) => {
   }
 });
 
-function renderFirebaseIdentity(user) {
+document.getElementById("scorer-invite-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const error = document.getElementById("scorer-management-error");
+  const tournamentIds = Array.from(document.getElementById("scorer-tournament-ids").selectedOptions)
+    .map((option) => option.value);
+  try {
+    await supabaseAuth.inviteScorer(document.getElementById("scorer-email").value.trim(), tournamentIds);
+    document.getElementById("scorer-invite-form").reset();
+    renderScorerManagement(await supabaseAuth.listScorerAccess());
+    error.textContent = "";
+  } catch (failure) {
+    error.textContent = `Scorer invitation failed: ${failure.message}`;
+  }
+});
+
+document.getElementById("scorer-management-list").addEventListener("click", async (event) => {
+  const revoke = event.target.closest("button[data-revoke-scorer]");
+  const review = event.target.closest("button[data-review-scorer]");
+  const selector = document.getElementById("scorer-tournament-ids");
+  const tournamentIds = Array.from(selector.selectedOptions).map((option) => option.value);
+  const error = document.getElementById("scorer-management-error");
+  try {
+    if (revoke) await supabaseAuth.revokeScorer(revoke.dataset.revokeScorer);
+    else if (review) {
+      if (review.dataset.reviewScorer === "approve" && !tournamentIds.length) {
+        error.textContent = "Select at least one tournament before approving a scorer.";
+        return;
+      }
+      await supabaseAuth.reviewScorerRequest(
+        review.dataset.reviewScorer,
+        review.dataset.scorerUid,
+        tournamentIds
+      );
+    } else return;
+    renderScorerManagement(await supabaseAuth.listScorerAccess());
+    error.textContent = "";
+  } catch (failure) {
+    error.textContent = `Scorer access update failed: ${failure.message}`;
+  }
+});
+
+document.getElementById("request-scorer-access").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await supabaseAuth.requestScorerAccess();
+    document.getElementById("scorer-status").textContent = "Scorer access request sent. An organizer must approve it.";
+    document.getElementById("scorer-error").textContent = "";
+  } catch (failure) {
+    document.getElementById("scorer-error").textContent = `Scorer access request failed: ${failure.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById("scorer-tournaments").addEventListener("submit", async (event) => {
+  const form = event.target.closest("form[data-score-tournament]");
+  if (!form) return;
+  event.preventDefault();
+  const tournamentId = form.dataset.scoreTournament;
+  const categoryId = form.dataset.scoreCategory;
+  const matchId = form.dataset.scoreMatch;
+  const stage = form.dataset.scoreStage;
+  const category = scorerWorkspace?.tournaments?.[tournamentId]?.categories
+    .find((entry) => entry.id === categoryId);
+  const match = category?.matches.find((entry) => entry.id === matchId && entry.stage === stage);
+  const error = form.querySelector("[data-scorer-match-error]");
+  if (!match) {
+    error.textContent = "Assigned match data is unavailable. Reload the page.";
+    return;
+  }
+  const result = readGameScoreInputs(form, match.scoring);
+  if (!result.valid || (result.winnerIndex === null && !result.isDraw)) {
+    error.textContent = result.error || "Enter a complete match result.";
+    return;
+  }
+  const button = form.querySelector("button[type='submit']");
+  button.disabled = true;
+  try {
+    await supabaseAuth.submitMatchScore({
+      expectedRevision: scorerWorkspace.revision,
+      tournamentId,
+      categoryId,
+      matchId,
+      stage,
+      games: result.games
+    });
+    await loadScorerWorkspace(supabaseAuth.currentUser);
+    document.getElementById("scorer-error").textContent = "Score submitted.";
+  } catch (failure) {
+    error.textContent = `Score submission failed: ${failure.message}`;
+    if (failure.code === "functions/aborted") await loadScorerWorkspace(supabaseAuth.currentUser);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function renderSupabaseIdentity(user) {
   const status = document.getElementById("auth-status");
   const signInButton = document.getElementById("google-sign-in");
   const signOutButton = document.getElementById("google-sign-out");
@@ -2359,9 +2616,9 @@ function renderFirebaseIdentity(user) {
     identity.textContent = "";
     signInButton.hidden = false;
     signOutButton.hidden = true;
-    status.textContent = firebaseAuth?.getAccess
+    status.textContent = supabaseAuth?.getAccess
       ? "Not signed in. Tournament data remains local."
-      : "Not signed in. Organizer authorization is not configured; tournament data remains local.";
+      : "Not signed in. Organizer authorization is unavailable; tournament data remains local.";
     refreshOrganizerAccess(null);
     return;
   }
@@ -2370,86 +2627,65 @@ function renderFirebaseIdentity(user) {
   signOutButton.hidden = false;
   const email = user.email || "No email provided";
   const verifiedLabel = user.emailVerified === true ? "Verified email" : "Email not verified";
-  identity.textContent = `${verifiedLabel}: ${email} | Firebase UID: ${user.uid}`;
+  identity.textContent = `${verifiedLabel}: ${email} | Supabase UID: ${user.uid}`;
   identity.hidden = false;
-  status.textContent = firebaseAuth?.getAccess
-    ? "Signed in. Checking organizer access; tournament data remains local."
-    : "Signed in using authentication-only bootstrap. Organizer authorization is not configured; tournament data remains local.";
+  status.textContent = supabaseAuth?.getAccess
+    ? "Signed in. Checking access and loading authorized cloud data."
+    : "Signed in, but organizer authorization is unavailable.";
   refreshOrganizerAccess(user);
 }
 
-async function initializeFirebaseAuthentication() {
-  let config = window.V2_FIREBASE_CONFIG;
-  if (new URLSearchParams(window.location.search).get("firebase-emulator") === "1") {
-    if (!["localhost", "127.0.0.1"].includes(window.location.hostname)) {
-      throw new Error("Firebase emulator mode requires a local origin.");
-    }
-    config = {
-      ...config,
-      enabled: false,
-      authBootstrapEnabled: true,
-      organizerAuthorizationEnabled: true,
-      emulators: true,
-      firebase: {
-        apiKey: "demo-key",
-        authDomain: "demo-badminton-v2.firebaseapp.com",
-        projectId: "demo-badminton-v2",
-        appId: "demo-app",
-        databaseURL: "http://127.0.0.1:19000?ns=demo-badminton-v2"
-      }
-    };
-  }
+async function initializeSupabaseAuthentication() {
+  const config = window.V2_SUPABASE_CONFIG;
   const signInButton = document.getElementById("google-sign-in");
   const status = document.getElementById("auth-status");
   if (!config) {
-    status.textContent = "Firebase configuration is missing. LocalStorage remains active.";
+    status.textContent = "Supabase setup required: add the project URL and publishable anon key to supabase-config.js. LocalStorage remains active.";
     return;
   }
 
-  if (config.authBootstrapEnabled !== true || config.enabled === true) {
-    status.textContent = "Authentication-only bootstrap mode is disabled. LocalStorage remains active.";
+  const supabase = window.TournamentSupabase;
+  if (!supabase) {
+    status.textContent = "Supabase client failed to load. Check your network and Supabase setup. LocalStorage remains active.";
+    document.getElementById("auth-error").textContent = "Supabase JavaScript client is unavailable.";
     return;
   }
-  const missing = window.TournamentFirebase.getMissingAuthenticationConfiguration(config);
+
+  const missing = supabase.getMissingConfiguration(config);
   if (missing.length) {
-    status.textContent = "Firebase Authentication cannot initialize because the Web App config is incomplete. LocalStorage remains active.";
-    document.getElementById("auth-error").textContent = `Missing configuration: ${missing.join(", ")}.`;
+    status.textContent = "Supabase setup required: add the project URL and publishable anon key to supabase-config.js. LocalStorage remains active.";
+    document.getElementById("auth-error").textContent = `Missing Supabase configuration: ${missing.join(", ")}.`;
     return;
   }
 
   try {
-    document.getElementById("auth-mode").textContent = config.organizerAuthorizationEnabled
-      ? "Organizer access uses trusted server authorization; tournament data remains stored locally on this device."
-      : "Temporary authentication-only mode. Organizer authorization is not configured; tournament data remains stored locally on this device.";
-    firebaseAuth = config.organizerAuthorizationEnabled
-      ? await window.TournamentFirebase.initializeOrganizerAuthorization(config)
-      : await window.TournamentFirebase.initializeAuthenticationOnly(config);
+    document.getElementById("auth-mode").textContent =
+      "Google sign-in, database authorization, and cloud tournament storage are enabled.";
+    supabaseAuth = await supabase.initializeOrganizerAuthorization(config);
     signInButton.disabled = false;
-    firebaseAuth.onAuthStateChanged(
-      (user) => renderFirebaseIdentity(user),
+    supabaseAuth.onAuthStateChanged(
+      (user) => renderSupabaseIdentity(user),
       (error) => {
         signInButton.disabled = true;
         refreshOrganizerAccess(null);
         document.getElementById("auth-error").textContent =
-          `Unable to monitor Firebase sign-in state: ${error.message}`;
+          `Unable to monitor Supabase sign-in state: ${error.message}`;
       }
     );
-    status.textContent = config.organizerAuthorizationEnabled
-      ? "Google Authentication initialized. Organizer access is checked on sign-in; LocalStorage remains active."
-      : "Google Authentication is initialized in bootstrap mode. Organizer authorization is not configured; LocalStorage remains active.";
+    status.textContent = "Google Authentication initialized. Authorized users load cloud tournaments automatically.";
   } catch (error) {
-    status.textContent = "Firebase Authentication could not be initialized. LocalStorage remains active.";
+    status.textContent = "Supabase Authentication could not be initialized. LocalStorage remains active.";
     document.getElementById("auth-error").textContent = error.message;
   }
 }
 
 document.getElementById("google-sign-in").addEventListener("click", async (event) => {
-  if (!firebaseAuth) return;
+  if (!supabaseAuth) return;
   const button = event.currentTarget;
   button.disabled = true;
   document.getElementById("auth-error").textContent = "";
   try {
-    await firebaseAuth.signIn();
+    await supabaseAuth.signIn();
   } catch (error) {
     document.getElementById("auth-error").textContent = `Google sign-in failed: ${error.message}`;
   } finally {
@@ -2461,7 +2697,7 @@ document.getElementById("google-sign-out").addEventListener("click", async (even
   const button = event.currentTarget;
   button.disabled = true;
   try {
-    await firebaseAuth.signOut();
+    await supabaseAuth.signOut();
   } catch (error) {
     document.getElementById("auth-error").textContent = `Sign-out failed: ${error.message}`;
   } finally {
@@ -2469,5 +2705,4 @@ document.getElementById("google-sign-out").addEventListener("click", async (even
   }
 });
 
-initializeFirebaseAuthentication();
-loadApplicationState();
+loadApplicationState().then(initializeSupabaseAuthentication);

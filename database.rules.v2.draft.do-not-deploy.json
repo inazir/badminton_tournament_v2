@@ -2,7 +2,7 @@
   "rules": {
     "badminton_app_v2": {
       "snapshot": {
-        ".read": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && (auth.uid === 'K86SZX6L9lQn9Ezzh8y4BwUiiFb2' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)",
+        ".read": "auth != null && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com' && (auth.uid === '89LtSI0oB4YKDPeImgs5sxH3ZfdP' || root.child('badminton_app_v2/organizerManagement/organizers').child(auth.uid).child('active').val() === true)",
         "private": {
           ".write": false,
           ".validate": "newData.hasChildren(['revision', 'payload'])",
@@ -17,7 +17,7 @@
         }
       },
       "organizerManagement": {
-        ".read": "auth != null && auth.uid === 'K86SZX6L9lQn9Ezzh8y4BwUiiFb2' && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com'",
+        ".read": "auth != null && auth.uid === '89LtSI0oB4YKDPeImgs5sxH3ZfdP' && auth.token.email_verified === true && auth.token.firebase.sign_in_provider === 'google.com'",
         ".write": false
       }
     }

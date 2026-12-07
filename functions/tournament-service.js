@@ -105,4 +105,4 @@ function createTournamentService({ database }) {
   return { saveSnapshot };
 }
 
-module.exports = { createTournamentService };
+module.exports = { createTournamentService, publicTournament };

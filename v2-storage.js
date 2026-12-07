@@ -257,7 +257,10 @@ const TournamentStorage = ((TournamentModel) => {
 
   function validatePlayoffs(playoffs, path, entrants, categoryScoring) {
     requireRecord(playoffs, path);
-    if (Object.keys(playoffs).length === 0) return;
+    const playoffKeys = Object.keys(playoffs);
+    if (playoffKeys.length === 0
+        || (playoffKeys.length === 1 && playoffKeys[0] === "matches"
+          && isRecord(playoffs.matches) && Object.keys(playoffs.matches).length === 0)) return;
     if (!playoffFormats.has(playoffs.format)) throw new TypeError(`Invalid playoff format at ${path}.`);
     if (!Array.isArray(playoffs.qualifierIds)
         || new Set(playoffs.qualifierIds).size !== playoffs.qualifierIds.length

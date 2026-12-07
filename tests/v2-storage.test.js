@@ -75,7 +75,7 @@ test("cloud controls retain local data and pause edits on remote changes", async
       getElementById(id) { return elements[id] ||= { addEventListener(_type, callback) { this.handler = callback; } }; },
       querySelector: () => ({ classList: { toggle() {} } })
     },
-    firebaseAuth: { currentUser: {}, createCloudTransport: () => transport },
+    supabaseAuth: { currentUser: {}, createCloudTransport: () => transport },
     organizerRole: "organizer",
     renderApplication: () => {},
     window: { confirm: () => true }
@@ -87,6 +87,61 @@ test("cloud controls retain local data and pause edits on remote changes", async
   assert.equal(JSON.parse(record.payload).tournaments["tournament-a"].name, localStore.tournaments["tournament-a"].name);
   assert.ok(localStore.tournaments["tournament-a"]);
   listener({ revision: 2, payload: record.payload });
+  assert.equal(vm.runInContext("storageReady", ui), false);
+  assert.match(elements["sync-status"].textContent, /Cloud data changed/);
+});
+
+test("cloud failures are classified without marking cloud data stale", async () => {
+  const source = fs.readFileSync(path.join(root, "v2-app.js"), "utf8");
+  const end = source.indexOf("\nfunction renderApplication()");
+  assert.ok(end > 0);
+  const elements = {};
+  let record = null;
+  let errorListener;
+  const local = { load: async () => JSON.parse(JSON.stringify(createValidStore())) };
+  const transport = {
+    read: async () => record,
+    write: async (expected, next) => {
+      if ((record?.revision || 0) !== expected) return false;
+      record = next;
+      return true;
+    },
+    subscribe: (_onChange, onError) => { errorListener = onError; return () => {}; }
+  };
+  const ui = vm.createContext({
+    TournamentModel: model,
+    TournamentRepository: { createLocalStorageRepository: () => local, createCloudRepository: repositoryApi.createCloudRepository },
+    document: {
+      getElementById(id) { return elements[id] ||= { addEventListener(_type, callback) { this.handler = callback; } }; },
+      querySelector: () => ({ classList: { toggle() {} } })
+    },
+    supabaseAuth: { currentUser: {}, createCloudTransport: () => transport },
+    organizerRole: "organizer",
+    renderApplication: () => {},
+    window: { confirm: () => true }
+  });
+  vm.runInContext(source.slice(0, end), ui);
+  await elements["use-cloud"].handler();
+  assert.equal(vm.runInContext("storageReady", ui), true);
+
+  errorListener({ category: "auth", message: "JWT expired" });
+  assert.equal(vm.runInContext("storageReady", ui), true);
+  assert.match(elements["cloud-error"].textContent, /authentication failed/i);
+  assert.match(elements["cloud-error"].textContent, /sign in again/i);
+
+  errorListener({ category: "permission", message: "permission denied" });
+  assert.equal(vm.runInContext("storageReady", ui), true);
+  assert.match(elements["cloud-error"].textContent, /access was denied/i);
+
+  errorListener({ category: "schema", message: "Could not find the 'games' column in the schema cache" });
+  assert.equal(vm.runInContext("storageReady", ui), true);
+  assert.match(elements["cloud-error"].textContent, /schema mismatch/i);
+
+  errorListener({ category: "network", message: "connect ECONNREFUSED" });
+  assert.equal(vm.runInContext("storageReady", ui), true);
+  assert.match(elements["cloud-error"].textContent, /connection failed/i);
+
+  errorListener({ category: "revision-conflict", code: "functions/aborted" });
   assert.equal(vm.runInContext("storageReady", ui), false);
   assert.match(elements["sync-status"].textContent, /Cloud data changed/);
 });
@@ -307,6 +362,33 @@ test("valid playoff brackets retain empty bye slots during validation", () => {
     category.scoring
   );
   assert.equal(storage.validateStore(store), store);
+});
+
+test("cloud snapshots accept empty playoffs but reject configured playoffs without a supported format", async () => {
+  const store = createValidStore();
+  const category = store.tournaments["tournament-a"].categories["category-a"];
+  category.playoffs = { matches: {} };
+  const repository = repositoryApi.createCloudRepository({
+    async read() { return { revision: 3, payload: JSON.stringify(store) }; }
+  });
+
+  const loaded = await repository.load();
+  assert.equal(JSON.stringify(loaded.tournaments["tournament-a"].categories["category-a"].playoffs), '{"matches":{}}');
+
+  category.playoffs = {};
+  assert.equal(storage.validateStore(store), store);
+
+  const invalidPlayoffs = [
+    { qualifierIds: ["a", "b"], matches: {} },
+    { format: "unsupported", matches: {} },
+    { matches: {}, scoring: {} },
+    { matches: { "playoff-a": { id: "playoff-a" } } }
+  ];
+  invalidPlayoffs.forEach((playoffs) => {
+    const invalidStore = createValidStore();
+    invalidStore.tournaments["tournament-a"].categories["category-a"].playoffs = playoffs;
+    assert.throws(() => storage.validateStore(invalidStore), /Invalid playoff format/);
+  });
 });
 
 test("group size configuration validates existing group capacity", () => {

@@ -44,7 +44,7 @@
   }
 
   async function initializeAuthenticationOnly(config, loadSdk = loadAuthenticationSdk) {
-    if (!config || config.authBootstrapEnabled !== true || config.enabled === true) {
+    if (!config || config.enabled !== true || config.authBootstrapEnabled !== true) {
       throw new Error("Authentication-only bootstrap mode is not enabled.");
     }
     const missing = getMissingAuthenticationConfiguration(config);
@@ -79,7 +79,7 @@
   }
 
   async function initializeOrganizerAuthorization(config, loadSdk = loadOrganizerSdk) {
-    if (!config || config.organizerAuthorizationEnabled !== true || config.enabled === true) {
+    if (!config || config.enabled !== true || config.organizerAuthorizationEnabled !== true) {
       throw new Error("Organizer authorization is not enabled.");
     }
     const missing = getMissingConfiguration(config);
@@ -107,6 +107,15 @@
       listOrganizers: () => call("listOrganizers"),
       manageOrganizer: (action, email) => call("manageOrganizer", { action, email }),
       claimInvitation: () => call("claimOrganizerInvitation"),
+      inviteScorer: (email, tournamentIds) => call("inviteScorer", { email, tournamentIds }),
+      claimScorerInvitation: () => call("claimScorerInvitation"),
+      requestScorerAccess: () => call("requestScorerAccess"),
+      listScorerAccess: () => call("listScorerAccess"),
+      reviewScorerRequest: (action, uid, tournamentIds) =>
+        call("reviewScorerRequest", { action, uid, tournamentIds }),
+      revokeScorer: (uid) => call("revokeScorer", { uid }),
+      getAssignedTournaments: () => call("getAssignedTournaments"),
+      submitMatchScore: (score) => call("submitMatchScore", score),
       createCloudTransport() {
         if (cloudTransport) return cloudTransport;
         const sdkDatabase = sdk.databaseSdk;

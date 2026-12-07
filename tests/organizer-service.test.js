@@ -33,8 +33,19 @@ test("emulator Functions require the demo project and both loopback services", (
     { FIREBASE_DATABASE_EMULATOR_HOST: "other:9000" },
     { FUNCTIONS_EMULATOR: "false" }
   ]) assert.throws(() => adminOptions({ ...env, ...change }), /emulator/i);
-  assert.throws(() => adminOptions({}), /emulator/i);
-  assert.throws(() => adminOptions({ GCLOUD_PROJECT: "unrelated-project" }), /emulator/i);
+  assert.throws(() => adminOptions({}), /production project/i);
+  assert.throws(() => adminOptions({ GCLOUD_PROJECT: "unrelated-project" }), /production project/i);
+  const production = adminOptions(
+    { GCLOUD_PROJECT: "badminton-tournament-77d65" },
+    () => ({ credential: "application-default" })
+  );
+  assert.equal(production.projectId, "badminton-tournament-77d65");
+  assert.equal(production.databaseURL, "https://badminton-tournament-77d65-default-rtdb.europe-west1.firebasedatabase.app");
+  assert.equal(production.credential.credential, "application-default");
+  assert.throws(() => adminOptions({
+    GCLOUD_PROJECT: "badminton-tournament-77d65",
+    FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:19099"
+  }, () => ({})), /emulator/i);
 });
 
 function createMemoryDatabase(initial = {}) {
@@ -157,6 +168,7 @@ test("server-derived access distinguishes owner, active organizer, and visitor",
   const { service } = createService({ database });
 
   assert.equal((await service.getAccess(ownerRequest)).role, "primary-owner");
+  assert.equal((await service.getAccess(organizerRequest("ixMLOLe22yHDlZqVIHf2zhAbHeOI", PRIMARY_OWNER_EMAIL))).role, "visitor");
   assert.equal((await service.getAccess(organizerRequest("organizer-uid", "organizer@example.com"))).role, "organizer");
   assert.equal((await service.getAccess(organizerRequest("removed-uid", "removed@example.com"))).role, "visitor");
   assert.equal((await service.getAccess(organizerRequest("other-uid", PRIMARY_OWNER_EMAIL))).role, "visitor");
@@ -316,35 +328,36 @@ test("organizer registry operations stay outside legacy tournament_data", async 
   assert.ok(database.data.badminton_app_v2.organizerManagement.invitations[emailKey("new@example.com")]);
 });
 
-test("Realtime Database draft scopes public reads and denies client role writes", () => {
-  const rulesPath = path.join(__dirname, "..", "database.rules.v2.draft.do-not-deploy.json");
-  const draft = JSON.parse(fs.readFileSync(rulesPath, "utf8"));
-  const v2 = draft.rules.badminton_app_v2;
+test("production Realtime Database rules isolate private reads and public projections", () => {
+  const rulesPath = path.join(__dirname, "..", "database.rules.json");
+  const rules = JSON.parse(fs.readFileSync(rulesPath, "utf8"));
+  const v2 = rules.rules.badminton_app_v2;
   assert.equal(v2.organizerManagement[".write"], false);
   assert.equal(v2.snapshot.public.tournaments[".read"], true);
-  assert.match(v2.snapshot[".read"], /organizerManagement\/organizers/);
+  assert.match(v2.snapshot.private[".read"], /organizerManagement\/organizers/);
+  assert.equal(v2.snapshot[".read"], undefined);
   assert.equal(v2.snapshot[".write"], undefined);
   assert.equal(v2.snapshot.public[".write"], undefined);
   assert.equal(v2.snapshot.private[".write"], false);
   assert.ok(v2.organizerManagement[".read"].includes(PRIMARY_OWNER_UID));
+  assert.equal(v2.scorerManagement[".write"], false);
 });
 
-test("authentication bootstrap initializes only Auth without requiring owner identity or privileged services", async () => {
+test("Firebase configuration enables the verified production Auth and cloud path", async () => {
   const context = vm.createContext({ window: {} });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "firebase-config.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "v2-firebase.js"), "utf8"), context);
   const config = context.window.V2_FIREBASE_CONFIG;
 
-  assert.equal(config.enabled, false);
-  assert.equal(config.authBootstrapEnabled, false);
+  assert.equal(config.enabled, true);
+  assert.equal(config.organizerAuthorizationEnabled, true);
+  assert.equal(config.primaryOwnerUid, PRIMARY_OWNER_UID);
   await assert.rejects(
-    context.window.TournamentFirebase.initializeAuthenticationOnly(config, async () => {
+    context.window.TournamentFirebase.initializeAuthenticationOnly({ ...config, authBootstrapEnabled: false }, async () => {
       throw new Error("SDK must not load by default.");
     }),
     /Authentication-only bootstrap mode is not enabled/
   );
-  assert.equal(config.firebase.apiKey, "demo-key");
-  assert.equal(config.firebase.authDomain, "demo-badminton-v2.firebaseapp.com");
   assert.equal(
     JSON.stringify(context.window.TournamentFirebase.getMissingAuthenticationConfiguration(config)),
     JSON.stringify([])
@@ -415,17 +428,9 @@ test("authentication bootstrap initializes only Auth without requiring owner ide
     "observe-auth"
   ]);
   await assert.rejects(
-    context.window.TournamentFirebase.initializeAuthenticationOnly(
-      { ...config, enabled: true },
-      async () => {
-        throw new Error("SDK should not load in privileged mode.");
-      }
-    ),
-    /Authentication-only bootstrap mode is not enabled/
-  );
-  assert.equal(config.organizerAuthorizationEnabled, false);
-  await assert.rejects(
-    context.window.TournamentFirebase.initializeOrganizerAuthorization(config),
+    context.window.TournamentFirebase.initializeOrganizerAuthorization({
+      ...config, organizerAuthorizationEnabled: false
+    }),
     /Organizer authorization is not enabled/
   );
 });
@@ -461,8 +466,18 @@ test("organizer adapter invokes trusted regional callables only when explicitly 
   await client.listOrganizers();
   await client.manageOrganizer("add", "person@example.com");
   await client.claimInvitation();
+  await client.inviteScorer("scorer@example.com", ["cup"]);
+  await client.claimScorerInvitation();
+  await client.requestScorerAccess();
+  await client.listScorerAccess();
+  await client.reviewScorerRequest("approve", "scorer-uid", ["cup"]);
+  await client.revokeScorer("scorer-uid");
+  await client.getAssignedTournaments();
+  await client.submitMatchScore({ tournamentId: "cup" });
   assert.deepEqual(calls.map((entry) => entry.name), [
-    "getOrganizerAccess", "listOrganizers", "manageOrganizer", "claimOrganizerInvitation"
+    "getOrganizerAccess", "listOrganizers", "manageOrganizer", "claimOrganizerInvitation",
+    "inviteScorer", "claimScorerInvitation", "requestScorerAccess", "listScorerAccess",
+    "reviewScorerRequest", "revokeScorer", "getAssignedTournaments", "submitMatchScore"
   ]);
   assert.equal(calls[2].data.action, "add");
   assert.equal(calls[2].data.email, "person@example.com");
@@ -472,7 +487,7 @@ test("browser emulator mode connects only demo Auth and Functions endpoints", as
   const context = vm.createContext({ window: {} });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "v2-firebase.js"), "utf8"), context);
   const config = {
-    enabled: false, authBootstrapEnabled: true, organizerAuthorizationEnabled: true,
+    enabled: true, authBootstrapEnabled: true, organizerAuthorizationEnabled: true,
     emulators: true, primaryOwnerUid: PRIMARY_OWNER_UID, functionsRegion: "europe-west1",
     firebase: {
       apiKey: "demo-key", authDomain: "demo-badminton-v2.firebaseapp.com",
@@ -500,46 +515,159 @@ test("browser emulator mode connects only demo Auth and Functions endpoints", as
   assert.equal(calls.length, 3);
 });
 
-test("organizer controls follow server role and clear on sign-out", async () => {
+test("caller with owner email but different UID cannot manage organizers", async () => {
+  const { service } = createService();
+  const wrongUidOwnerEmail = organizerRequest("different-uid", PRIMARY_OWNER_EMAIL);
+
+  await assert.rejects(
+    service.listOrganizers(wrongUidOwnerEmail),
+    (error) => error.code === "permission-denied"
+  );
+  for (const action of ["add", "remove"]) {
+    await assert.rejects(
+      service.manageOrganizer({ ...wrongUidOwnerEmail, data: { action, email: "new@example.com" } }),
+      (error) => error.code === "permission-denied"
+    );
+  }
+});
+
+test("caller with owner UID but different email cannot manage organizers", async () => {
+  const { service } = createService();
+  const ownerUidWrongEmail = organizerRequest(PRIMARY_OWNER_UID, "other@example.com");
+
+  await assert.rejects(
+    service.listOrganizers(ownerUidWrongEmail),
+    (error) => error.code === "permission-denied"
+  );
+  for (const action of ["add", "remove"]) {
+    await assert.rejects(
+      service.manageOrganizer({ ...ownerUidWrongEmail, data: { action, email: "new@example.com" } }),
+      (error) => error.code === "permission-denied"
+    );
+  }
+});
+
+test("unverified user cannot claim invitation", async () => {
+  const database = createMemoryDatabase({
+    badminton_app_v2: {
+      organizerManagement: {
+        invitations: {
+          [emailKey("invitee@example.com")]: {
+            email: "invitee@example.com",
+            invitedBy: PRIMARY_OWNER_UID
+          }
+        }
+      }
+    }
+  });
+  const unverifiedUser = user("unverified-uid", "invitee@example.com", "google.com", false);
+  const { service } = createService({ database, users: [unverifiedUser] });
+
+  await assert.rejects(
+    service.claimInvitation(organizerRequest("unverified-uid", "invitee@example.com")),
+    (error) => error.code === "permission-denied"
+  );
+});
+
+test("Supabase startup explains missing configuration and an unavailable client", async () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "v2-app.js"), "utf8");
-  const start = source.indexOf("let firebaseAuth = null;");
-  const end = source.indexOf("\nfunction renderFirebaseIdentity(", start);
+  const start = source.indexOf("async function initializeSupabaseAuthentication()");
+  const end = source.indexOf("\ndocument.getElementById(\"google-sign-in\").addEventListener", start);
+  assert.ok(start >= 0 && end > start);
+  const initialize = source.slice(start, end);
+  const createContext = (config, supabase) => {
+    const elements = {};
+    const context = vm.createContext({
+      window: { V2_SUPABASE_CONFIG: config, TournamentSupabase: supabase },
+      document: {
+        getElementById(id) {
+          return elements[id] ||= { disabled: false, textContent: "" };
+        }
+      }
+    });
+    vm.runInContext(`let supabaseAuth = null;\n${initialize}`, context);
+    return { context, elements };
+  };
+  const configuredApi = {
+    getMissingConfiguration: () => ["url", "anonKey"]
+  };
+  const missingConfig = createContext({ url: "", anonKey: "" }, configuredApi);
+  await missingConfig.context.initializeSupabaseAuthentication();
+  assert.match(missingConfig.elements["auth-status"].textContent, /project URL and publishable anon key/);
+  assert.match(missingConfig.elements["auth-error"].textContent, /url, anonKey/);
+
+  const missingClient = createContext({ url: "https://x.supabase.co", anonKey: "public" }, null);
+  await missingClient.context.initializeSupabaseAuthentication();
+  assert.match(missingClient.elements["auth-status"].textContent, /client failed to load/);
+  assert.match(missingClient.elements["auth-error"].textContent, /JavaScript client is unavailable/);
+});
+
+test("role controls expose scorer management only to organizers and clear on sign-out", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "v2-app.js"), "utf8");
+  const start = source.indexOf("let supabaseAuth = null;");
+  const end = source.indexOf("\nfunction renderSupabaseIdentity(", start);
   assert.ok(start >= 0 && end > start);
   const elements = {};
   const context = vm.createContext({
-    document: { getElementById(id) { return elements[id] ||= { addEventListener() {} }; } },
+    document: {
+      body: { classList: { toggle() {} } },
+      getElementById(id) {
+        return elements[id] ||= {
+          addEventListener() {},
+          querySelector() { return { disabled: false }; }
+        };
+      }
+    },
     escapeHtml: (value) => String(value),
     localRepository: {},
+    organizerAuthVersion: 0,
+    unsubscribeScorerUpdates: null,
+    unsubscribeScorerRevocation: null,
+    loadCloudForUser: async () => {},
     updateCloudControls: () => {},
+    switchToLocal: async () => { context.v2Repository = context.localRepository; },
     window: { confirm: () => true }
   });
-  context.v2Repository = context.localRepository;
+  context.v2Repository = {};
+  context.v2Store = { tournaments: {} };
   vm.runInContext(source.slice(start, end), context);
   let role = "organizer";
   let listCalls = 0;
+  let scorerListCalls = 0;
   context.testClient = {
     currentUser: { uid: "test" },
     getAccess: async () => ({ role }),
     claimInvitation: async () => ({ claimed: false }),
+    claimScorerInvitation: async () => ({ claimed: false }),
     listOrganizers: async () => {
       listCalls += 1;
       return { organizers: [{ email: "organizer@example.com" }], invitations: [] };
+    },
+    listScorerAccess: async () => {
+      scorerListCalls += 1;
+      return { scorers: [], invitations: [], requests: [] };
     }
   };
-  vm.runInContext("firebaseAuth = testClient", context);
+  vm.runInContext("supabaseAuth = testClient", context);
   await context.refreshOrganizerAccess(context.testClient.currentUser);
-  assert.equal(elements["organizer-management"].hidden, true);
+  assert.equal(elements["organizer-management"].hidden, false);
+  assert.equal(elements["primary-owner-management"].hidden, true);
   assert.equal(listCalls, 0);
+  assert.equal(scorerListCalls, 1);
   role = "visitor";
   await context.refreshOrganizerAccess(context.testClient.currentUser);
   assert.equal(elements["organizer-management"].hidden, true);
+  assert.equal(elements["scorer-portal"].hidden, false);
+  context.v2Repository = {};
   role = "primary-owner";
   await context.refreshOrganizerAccess(context.testClient.currentUser);
   assert.equal(elements["organizer-management"].hidden, false);
+  assert.equal(elements["primary-owner-management"].hidden, false);
   assert.equal(listCalls, 1);
   assert.match(elements["organizer-list"].innerHTML, /organizer@example\.com/);
   await context.refreshOrganizerAccess(null);
   assert.equal(elements["organizer-management"].hidden, true);
+  assert.equal(elements["scorer-portal"].hidden, true);
 
   let resolveAccess;
   context.testClient.getAccess = () => new Promise((resolve) => { resolveAccess = resolve; });

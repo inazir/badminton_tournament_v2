@@ -5,9 +5,10 @@ const { HttpsError, onCall } = require("firebase-functions/v2/https");
 const { createOrganizerService, OrganizerServiceError, PRIMARY_OWNER_UID } = require("./organizer-service");
 const { adminOptions } = require("./firebase-environment");
 const { createTournamentService } = require("./tournament-service");
+const { createScorerService } = require("./scorer-service");
 
 const region = "europe-west1";
-admin.initializeApp(adminOptions(process.env));
+admin.initializeApp(adminOptions(process.env, admin.credential.applicationDefault));
 
 function callable(handler) {
   return onCall({ region }, async (request) => {
@@ -33,3 +34,13 @@ exports.listOrganizers = callable((request, service) => service.listOrganizers(r
 exports.manageOrganizer = callable((request, service) => service.manageOrganizer(request));
 exports.claimOrganizerInvitation = callable((request, service) => service.claimInvitation(request));
 exports.saveTournamentSnapshot = callable((request) => createTournamentService({ database: admin.database() }).saveSnapshot(request));
+exports.inviteScorer = callable((request, service) => service.inviteScorer(request));
+exports.claimScorerInvitation = callable((request, service) => service.claimScorerInvitation(request));
+exports.requestScorerAccess = callable((request, service) => service.requestScorerAccess(request));
+exports.listScorerAccess = callable((request, service) => service.listScorerAccess(request));
+exports.reviewScorerRequest = callable((request, service) => service.reviewScorerRequest(request));
+exports.revokeScorer = callable((request, service) => service.revokeScorer(request));
+exports.getAssignedTournaments = callable((request, service) =>
+  createScorerService({ database: admin.database(), organizerService: service }).getAssignedTournaments(request));
+exports.submitMatchScore = callable((request, service) =>
+  createScorerService({ database: admin.database(), organizerService: service }).submitMatchScore(request));

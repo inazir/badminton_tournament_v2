@@ -1,0 +1,1150 @@
+{
+  "format": "badminton-tournament-manager-v2",
+  "applicationVersion": "2",
+  "schemaVersion": 2,
+  "backupCreatedAt": "2026-12-03T12:00:00.000Z",
+  "data": {
+    "tournaments": {
+      "test-tournament-32-players": {
+        "id": "test-tournament-32-players",
+        "name": "Test Tournament 32 Players",
+        "startDate": "",
+        "endDate": "",
+        "description": "",
+        "status": "draft",
+        "courts": {},
+        "categories": {
+          "doubles": {
+            "id": "doubles",
+            "name": "Doubles",
+            "type": "doubles",
+            "locked": false,
+            "participants": {
+              "p01": {
+                "id": "p01",
+                "name": "Player 01"
+              },
+              "p02": {
+                "id": "p02",
+                "name": "Player 02"
+              },
+              "p03": {
+                "id": "p03",
+                "name": "Player 03"
+              },
+              "p04": {
+                "id": "p04",
+                "name": "Player 04"
+              },
+              "p05": {
+                "id": "p05",
+                "name": "Player 05"
+              },
+              "p06": {
+                "id": "p06",
+                "name": "Player 06"
+              },
+              "p07": {
+                "id": "p07",
+                "name": "Player 07"
+              },
+              "p08": {
+                "id": "p08",
+                "name": "Player 08"
+              },
+              "p09": {
+                "id": "p09",
+                "name": "Player 09"
+              },
+              "p10": {
+                "id": "p10",
+                "name": "Player 10"
+              },
+              "p11": {
+                "id": "p11",
+                "name": "Player 11"
+              },
+              "p12": {
+                "id": "p12",
+                "name": "Player 12"
+              },
+              "p13": {
+                "id": "p13",
+                "name": "Player 13"
+              },
+              "p14": {
+                "id": "p14",
+                "name": "Player 14"
+              },
+              "p15": {
+                "id": "p15",
+                "name": "Player 15"
+              },
+              "p16": {
+                "id": "p16",
+                "name": "Player 16"
+              },
+              "p17": {
+                "id": "p17",
+                "name": "Player 17"
+              },
+              "p18": {
+                "id": "p18",
+                "name": "Player 18"
+              },
+              "p19": {
+                "id": "p19",
+                "name": "Player 19"
+              },
+              "p20": {
+                "id": "p20",
+                "name": "Player 20"
+              },
+              "p21": {
+                "id": "p21",
+                "name": "Player 21"
+              },
+              "p22": {
+                "id": "p22",
+                "name": "Player 22"
+              },
+              "p23": {
+                "id": "p23",
+                "name": "Player 23"
+              },
+              "p24": {
+                "id": "p24",
+                "name": "Player 24"
+              },
+              "p25": {
+                "id": "p25",
+                "name": "Player 25"
+              },
+              "p26": {
+                "id": "p26",
+                "name": "Player 26"
+              },
+              "p27": {
+                "id": "p27",
+                "name": "Player 27"
+              },
+              "p28": {
+                "id": "p28",
+                "name": "Player 28"
+              },
+              "p29": {
+                "id": "p29",
+                "name": "Player 29"
+              },
+              "p30": {
+                "id": "p30",
+                "name": "Player 30"
+              },
+              "p31": {
+                "id": "p31",
+                "name": "Player 31"
+              },
+              "p32": {
+                "id": "p32",
+                "name": "Player 32"
+              }
+            },
+            "teams": {
+              "t01": {
+                "id": "t01",
+                "name": "Team 01",
+                "playerIds": [
+                  "p01",
+                  "p02"
+                ]
+              },
+              "t02": {
+                "id": "t02",
+                "name": "Team 02",
+                "playerIds": [
+                  "p03",
+                  "p04"
+                ]
+              },
+              "t03": {
+                "id": "t03",
+                "name": "Team 03",
+                "playerIds": [
+                  "p05",
+                  "p06"
+                ]
+              },
+              "t04": {
+                "id": "t04",
+                "name": "Team 04",
+                "playerIds": [
+                  "p07",
+                  "p08"
+                ]
+              },
+              "t05": {
+                "id": "t05",
+                "name": "Team 05",
+                "playerIds": [
+                  "p09",
+                  "p10"
+                ]
+              },
+              "t06": {
+                "id": "t06",
+                "name": "Team 06",
+                "playerIds": [
+                  "p11",
+                  "p12"
+                ]
+              },
+              "t07": {
+                "id": "t07",
+                "name": "Team 07",
+                "playerIds": [
+                  "p13",
+                  "p14"
+                ]
+              },
+              "t08": {
+                "id": "t08",
+                "name": "Team 08",
+                "playerIds": [
+                  "p15",
+                  "p16"
+                ]
+              },
+              "t09": {
+                "id": "t09",
+                "name": "Team 09",
+                "playerIds": [
+                  "p17",
+                  "p18"
+                ]
+              },
+              "t10": {
+                "id": "t10",
+                "name": "Team 10",
+                "playerIds": [
+                  "p19",
+                  "p20"
+                ]
+              },
+              "t11": {
+                "id": "t11",
+                "name": "Team 11",
+                "playerIds": [
+                  "p21",
+                  "p22"
+                ]
+              },
+              "t12": {
+                "id": "t12",
+                "name": "Team 12",
+                "playerIds": [
+                  "p23",
+                  "p24"
+                ]
+              },
+              "t13": {
+                "id": "t13",
+                "name": "Team 13",
+                "playerIds": [
+                  "p25",
+                  "p26"
+                ]
+              },
+              "t14": {
+                "id": "t14",
+                "name": "Team 14",
+                "playerIds": [
+                  "p27",
+                  "p28"
+                ]
+              },
+              "t15": {
+                "id": "t15",
+                "name": "Team 15",
+                "playerIds": [
+                  "p29",
+                  "p30"
+                ]
+              },
+              "t16": {
+                "id": "t16",
+                "name": "Team 16",
+                "playerIds": [
+                  "p31",
+                  "p32"
+                ]
+              }
+            },
+            "groups": {
+              "group-a": {
+                "id": "group-a",
+                "name": "Group A",
+                "entrantIds": [
+                  "t01",
+                  "t02",
+                  "t03",
+                  "t04",
+                  "t05",
+                  "t06",
+                  "t07",
+                  "t08"
+                ]
+              },
+              "group-b": {
+                "id": "group-b",
+                "name": "Group B",
+                "entrantIds": [
+                  "t09",
+                  "t10",
+                  "t11",
+                  "t12",
+                  "t13",
+                  "t14",
+                  "t15",
+                  "t16"
+                ]
+              }
+            },
+            "groupConfig": {
+              "groupCount": 2,
+              "allocationMethod": "manual",
+              "roundRobinType": "single",
+              "approved": false
+            },
+            "fixtures": {
+              "type": "round-robin",
+              "roundRobinType": "single",
+              "groups": {
+                "group-a": {
+                  "rounds": 7,
+                  "byes": [],
+                  "roundRobinType": "single",
+                  "matchesPerTeam": 7
+                },
+                "group-b": {
+                  "rounds": 7,
+                  "byes": [],
+                  "roundRobinType": "single",
+                  "matchesPerTeam": 7
+                }
+              }
+            },
+            "matches": {
+              "m_a_1_1": {
+                "id": "m_a_1_1",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 1,
+                "t1": "t01",
+                "t2": "t08",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "24"
+                  }
+                ]
+              },
+              "m_a_1_2": {
+                "id": "m_a_1_2",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 1,
+                "t1": "t02",
+                "t2": "t07",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "15"
+                  }
+                ]
+              },
+              "m_a_1_3": {
+                "id": "m_a_1_3",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 1,
+                "t1": "t03",
+                "t2": "t06",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "26"
+                  }
+                ]
+              },
+              "m_a_1_4": {
+                "id": "m_a_1_4",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 1,
+                "t1": "t04",
+                "t2": "t05",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "23"
+                  }
+                ]
+              },
+              "m_a_2_1": {
+                "id": "m_a_2_1",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 2,
+                "t1": "t01",
+                "t2": "t07",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "14"
+                  }
+                ]
+              },
+              "m_a_2_2": {
+                "id": "m_a_2_2",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 2,
+                "t1": "t08",
+                "t2": "t06",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "10"
+                  }
+                ]
+              },
+              "m_a_2_3": {
+                "id": "m_a_2_3",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 2,
+                "t1": "t02",
+                "t2": "t05",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "21"
+                  }
+                ]
+              },
+              "m_a_2_4": {
+                "id": "m_a_2_4",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 2,
+                "t1": "t03",
+                "t2": "t04",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "20"
+                  }
+                ]
+              },
+              "m_a_3_1": {
+                "id": "m_a_3_1",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 3,
+                "t1": "t01",
+                "t2": "t06",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "25"
+                  }
+                ]
+              },
+              "m_a_3_2": {
+                "id": "m_a_3_2",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 3,
+                "t1": "t07",
+                "t2": "t05",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "25"
+                  }
+                ]
+              },
+              "m_a_3_3": {
+                "id": "m_a_3_3",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 3,
+                "t1": "t08",
+                "t2": "t04",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "20"
+                  }
+                ]
+              },
+              "m_a_3_4": {
+                "id": "m_a_3_4",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 3,
+                "t1": "t02",
+                "t2": "t03",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "26"
+                  }
+                ]
+              },
+              "m_a_4_1": {
+                "id": "m_a_4_1",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 4,
+                "t1": "t01",
+                "t2": "t05",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "13"
+                  }
+                ]
+              },
+              "m_a_4_2": {
+                "id": "m_a_4_2",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 4,
+                "t1": "t06",
+                "t2": "t04",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "15"
+                  }
+                ]
+              },
+              "m_a_4_3": {
+                "id": "m_a_4_3",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 4,
+                "t1": "t07",
+                "t2": "t03",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "22"
+                  }
+                ]
+              },
+              "m_a_4_4": {
+                "id": "m_a_4_4",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 4,
+                "t1": "t08",
+                "t2": "t02",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "21"
+                  }
+                ]
+              },
+              "m_a_5_1": {
+                "id": "m_a_5_1",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 5,
+                "t1": "t01",
+                "t2": "t04",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "12"
+                  }
+                ]
+              },
+              "m_a_5_2": {
+                "id": "m_a_5_2",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 5,
+                "t1": "t05",
+                "t2": "t03",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "24"
+                  }
+                ]
+              },
+              "m_a_5_3": {
+                "id": "m_a_5_3",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 5,
+                "t1": "t06",
+                "t2": "t02",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "27"
+                  }
+                ]
+              },
+              "m_a_5_4": {
+                "id": "m_a_5_4",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 5,
+                "t1": "t07",
+                "t2": "t08",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "25"
+                  }
+                ]
+              },
+              "m_a_6_1": {
+                "id": "m_a_6_1",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 6,
+                "t1": "t01",
+                "t2": "t03",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "14"
+                  }
+                ]
+              },
+              "m_a_6_2": {
+                "id": "m_a_6_2",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 6,
+                "t1": "t04",
+                "t2": "t02",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "20"
+                  }
+                ]
+              },
+              "m_a_6_3": {
+                "id": "m_a_6_3",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 6,
+                "t1": "t05",
+                "t2": "t08",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "10"
+                  }
+                ]
+              },
+              "m_a_6_4": {
+                "id": "m_a_6_4",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 6,
+                "t1": "t06",
+                "t2": "t07",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "11"
+                  }
+                ]
+              },
+              "m_a_7_1": {
+                "id": "m_a_7_1",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 7,
+                "t1": "t01",
+                "t2": "t02",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "25"
+                  }
+                ]
+              },
+              "m_a_7_2": {
+                "id": "m_a_7_2",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 7,
+                "t1": "t03",
+                "t2": "t08",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "10"
+                  }
+                ]
+              },
+              "m_a_7_3": {
+                "id": "m_a_7_3",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 7,
+                "t1": "t04",
+                "t2": "t07",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "20"
+                  }
+                ]
+              },
+              "m_a_7_4": {
+                "id": "m_a_7_4",
+                "groupId": "group-a",
+                "leg": 1,
+                "round": 7,
+                "t1": "t05",
+                "t2": "t06",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "16"
+                  }
+                ]
+              },
+              "m_b_1_1": {
+                "id": "m_b_1_1",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 1,
+                "t1": "t09",
+                "t2": "t16",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "13"
+                  }
+                ]
+              },
+              "m_b_1_2": {
+                "id": "m_b_1_2",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 1,
+                "t1": "t10",
+                "t2": "t15",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "23"
+                  }
+                ]
+              },
+              "m_b_1_3": {
+                "id": "m_b_1_3",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 1,
+                "t1": "t11",
+                "t2": "t14",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "12"
+                  }
+                ]
+              },
+              "m_b_1_4": {
+                "id": "m_b_1_4",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 1,
+                "t1": "t12",
+                "t2": "t13",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "19"
+                  }
+                ]
+              },
+              "m_b_2_1": {
+                "id": "m_b_2_1",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 2,
+                "t1": "t09",
+                "t2": "t15",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "13"
+                  }
+                ]
+              },
+              "m_b_2_2": {
+                "id": "m_b_2_2",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 2,
+                "t1": "t16",
+                "t2": "t14",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "13"
+                  }
+                ]
+              },
+              "m_b_2_3": {
+                "id": "m_b_2_3",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 2,
+                "t1": "t10",
+                "t2": "t13",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "14"
+                  }
+                ]
+              },
+              "m_b_2_4": {
+                "id": "m_b_2_4",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 2,
+                "t1": "t11",
+                "t2": "t12",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "12"
+                  }
+                ]
+              },
+              "m_b_3_1": {
+                "id": "m_b_3_1",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 3,
+                "t1": "t09",
+                "t2": "t14",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "15"
+                  }
+                ]
+              },
+              "m_b_3_2": {
+                "id": "m_b_3_2",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 3,
+                "t1": "t15",
+                "t2": "t13",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "13"
+                  }
+                ]
+              },
+              "m_b_3_3": {
+                "id": "m_b_3_3",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 3,
+                "t1": "t16",
+                "t2": "t12",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "17"
+                  }
+                ]
+              },
+              "m_b_3_4": {
+                "id": "m_b_3_4",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 3,
+                "t1": "t10",
+                "t2": "t11",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "22"
+                  }
+                ]
+              },
+              "m_b_4_1": {
+                "id": "m_b_4_1",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 4,
+                "t1": "t09",
+                "t2": "t13",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "10"
+                  }
+                ]
+              },
+              "m_b_4_2": {
+                "id": "m_b_4_2",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 4,
+                "t1": "t14",
+                "t2": "t12",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "23"
+                  }
+                ]
+              },
+              "m_b_4_3": {
+                "id": "m_b_4_3",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 4,
+                "t1": "t15",
+                "t2": "t11",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "14"
+                  }
+                ]
+              },
+              "m_b_4_4": {
+                "id": "m_b_4_4",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 4,
+                "t1": "t16",
+                "t2": "t10",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "12"
+                  }
+                ]
+              },
+              "m_b_5_1": {
+                "id": "m_b_5_1",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 5,
+                "t1": "t09",
+                "t2": "t12",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "16"
+                  }
+                ]
+              },
+              "m_b_5_2": {
+                "id": "m_b_5_2",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 5,
+                "t1": "t13",
+                "t2": "t11",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "16"
+                  }
+                ]
+              },
+              "m_b_5_3": {
+                "id": "m_b_5_3",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 5,
+                "t1": "t14",
+                "t2": "t10",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "22"
+                  }
+                ]
+              },
+              "m_b_5_4": {
+                "id": "m_b_5_4",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 5,
+                "t1": "t15",
+                "t2": "t16",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "24"
+                  }
+                ]
+              },
+              "m_b_6_1": {
+                "id": "m_b_6_1",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 6,
+                "t1": "t09",
+                "t2": "t11",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "23"
+                  }
+                ]
+              },
+              "m_b_6_2": {
+                "id": "m_b_6_2",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 6,
+                "t1": "t12",
+                "t2": "t10",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "27"
+                  }
+                ]
+              },
+              "m_b_6_3": {
+                "id": "m_b_6_3",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 6,
+                "t1": "t13",
+                "t2": "t16",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "25"
+                  }
+                ]
+              },
+              "m_b_6_4": {
+                "id": "m_b_6_4",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 6,
+                "t1": "t14",
+                "t2": "t15",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "20"
+                  }
+                ]
+              },
+              "m_b_7_1": {
+                "id": "m_b_7_1",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 7,
+                "t1": "t09",
+                "t2": "t10",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "10"
+                  }
+                ]
+              },
+              "m_b_7_2": {
+                "id": "m_b_7_2",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 7,
+                "t1": "t11",
+                "t2": "t16",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "19"
+                  }
+                ]
+              },
+              "m_b_7_3": {
+                "id": "m_b_7_3",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 7,
+                "t1": "t12",
+                "t2": "t15",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "27"
+                  }
+                ]
+              },
+              "m_b_7_4": {
+                "id": "m_b_7_4",
+                "groupId": "group-b",
+                "leg": 1,
+                "round": 7,
+                "t1": "t13",
+                "t2": "t14",
+                "games": [
+                  {
+                    "s1": "21",
+                    "s2": "20"
+                  }
+                ]
+              }
+            },
+            "playoffs": {},
+            "scoring": {
+              "gamePointsToWin": 21,
+              "gamesPerMatch": 3,
+              "winningMargin": 2,
+              "maxPoints": 30,
+              "winPoints": 2,
+              "drawPoints": 0,
+              "lossPoints": 0,
+              "tieBreakers": [
+                "matchPoints",
+                "matchWins",
+                "gameDifference",
+                "pointDifference",
+                "pointsScored"
+              ]
+            },
+            "qualification": {
+              "qualifyingPositions": 2
+            },
+            "playoffFormat": "none",
+            "champion": null,
+            "tieResolutions": {}
+          }
+        }
+      }
+    }
+  }
+}
