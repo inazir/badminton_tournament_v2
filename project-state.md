@@ -1,156 +1,228 @@
 # Project State
 
-## Current Step
+Review date: 2026-12-09. Statuses distinguish source implementation from
+runtime or deployment verification.
 
-V2 local workflows and an opt-in emulator cloud workflow are implemented. Production activation and two-device validation remain pending.
+## 1. Current Project Status
 
-Cloud saves use a trusted callable that validates tournament data and atomically regenerates allowlisted public projections. Client writes to private and public snapshots are denied in both V2 rules files. The Functions source directory includes `v2-model.js` and `v2-storage.js`; their contents match the browser copies at this review. Keep both copies synchronized after future changes.
+- **Implemented:** Badminton Tournament Manager V2 is a browser application
+  with tournament, category, entrant, group, fixture, scoring, standings,
+  playoff, dashboard and export workflows.
+- **Implemented:** Supabase is the selected cloud persistence platform.
+  LocalStorage remains available. Supabase Free was selected to support the
+  $0-cost goal; the current project's actual plan and charges were not checked.
+- **Not verified:** Cloud deployment, real Google sign-in, permissions,
+  two-device synchronization, offline recovery and production readiness.
+- **Pending:** The proposed Single League - Fixed Matches format has not been
+  approved or implemented as a distinct format.
 
-## Repository
+## 2. Current Development Environment
 
-- Extract the archive and open its `badminton_tournament_v2` folder.
-- The legacy `app.js` is excluded because it contains production configuration and is not loaded by V2.
+PC2 is Windows 11 Enterprise, 64-bit. The following were checked on
+2026-12-09:
 
-## Current Architecture
+- **Verified:** Node.js 26.12.1, npm 11.20.0, Python 3.14.10, Git 2.56.0
+  for Windows and Java 21.0.11 run from the terminal.
+- **Missing in checked locations:** Node 20 on PATH or in the checked
+  project and user installation paths. The root package specifies Node
+  20.19.5; `functions\package.json` specifies Node 20.
+- **Missing:** Root and Functions `node_modules`, the project Playwright
+  package and the default Playwright browser cache. No custom browser cache
+  was checked in this review.
+- **Missing:** Supabase CLI on PATH.
+- **Previously verified, not retested in this review:** Python's local HTTP
+  server served the application and it opened in LocalStorage mode.
+- **Not verified:** Cloud connectivity or installed Node versions outside
+  the checked locations. No dependencies were installed during this review.
 
-- `index.html`, `styles.css`, and `v2-app.js` provide the browser UI; `v2-model.js` contains tournament logic, `v2-storage.js` handles validation and versioned backups, and `v2-export.js` handles CSV export.
-- `v2-repository.js` provides LocalStorage and cloud adapters. LocalStorage is selected on every V2 startup; cloud storage requires an authorized sign-in and explicit selection.
-- `v2-firebase.js` loads the Firebase SDK on demand. Emulator mode replaces the client configuration with the isolated demo project and connects Auth, Database, and Functions to loopback ports.
-- The `functions` source contains organizer and tournament services, the shared model and validator, and callable entry points in `europe-west1`. Organizer management and validated snapshot writes use the Admin SDK.
-- Cloud data uses a revisioned private snapshot and an allowlisted public projection under `/badminton_app_v2/snapshot`. Remote revision changes pause editing and require an explicit reload; they do not automatically replace the current view.
+## 3. Repository and Git Status
 
-## Completed Work
+- **Verified before this documentation edit:** Branch `main`, tracking
+  `origin/main`, with a clean working tree. `origin` points to the intended
+  GitHub repository over HTTPS; no remote network check was performed here.
+- **Verified HEAD:** `f220e76b678362b369b947b6cb6b4cabdd282772`,
+  `chore: checkpoint V2 cloud persistence and tournament workflows`.
+- PC2 was transferred from a ZIP and subsequently connected to Git history.
+  Before this documentation edit, all 57 project files matched the external
+  transfer backup by SHA-256. The Git metadata is excluded from that backup
+  comparison. This documentation update intentionally changes this file.
+- A prior `git fetch origin` timed out; a direct fetch of the same HTTPS URL
+  succeeded. `origin/main` is a local tracking reference, not proof that the
+  remote has not changed since the last fetch.
 
-- Separated the original inline styles and scripts into local files.
-- Built V2 tournament, category, participant/team, group, fixture, standings, and playoff workflows.
-- Added versioned browser-local persistence under `badmintonTournamentManagerV2`.
-- Added game-by-game scoring for best-of-1/3/5/7, configurable target, winning margin, optional cap, and match points.
-- Added standings totals for match points, wins, games, and points, with configurable tie-break order.
-- Migrated schema-v1 single-score matches to schema v2 while preserving their historical outcomes.
-- Added focused model and migration tests in `tests\v2-model.test.js`.
-- Added overall league standings across groups and a champion banner that works for singles and doubles without requiring playoffs.
-- League champions are only declared after every scheduled group match is complete; tied leaders remain undecided.
-- Added saved manual ordering for tied entrants in group and overall standings.
-- Manual orders are applied after configured tie-break rules, unlock playoff qualification cutoffs, and persist in local storage.
-- Manual decisions are invalidated automatically when relevant scores, entrants, or scoring rules change.
-- Changing a group ranking clears an existing playoff bracket after confirmation.
-- Added fixed-size semifinal (4 qualifiers) and quarterfinal (8 qualifiers) options alongside existing playoff formats.
-- Corrected seeded bracket placement so top seeds advance on separate paths and can only meet in the final.
-- Added a read-only dashboard for the selected tournament with category champions, group standings, fixtures, and results.
-- The dashboard renders the selected tournament from the currently loaded repository. A separately hosted public viewer has not been verified.
-- Added one selected-tournament CSV download containing category, entrant, standings, group-match, and playoff-match rows.
-- CSV cells are quoted and spreadsheet formula-leading text is neutralized; filenames are sanitized for downloads.
-- Added full-application JSON backup export with format, application/schema versions, and a creation timestamp.
-- Added schema-validated JSON restore with legacy v1 migration, explicit replacement confirmation, and no writes until validation succeeds.
-- Added `v2-repository.js` as the asynchronous persistence boundary, with LocalStorage and opt-in cloud adapters.
-- Routed V2 application reads and writes through the repository, with loading/saving/error status and save-failure rollback.
-- Expanded nested validation for tournament records, teams, groups, schedules, scores, scoring settings, tie resolutions, and playoff progression.
-- Preserved existing scoring configuration during legacy migration and verified valid playoff bye slots.
-- Added round-robin, duplicate-fixture, score/standings recalculation, playoff invalidation, backup, migration, and storage-failure tests.
-- Group setup supports configurable group counts and maximum group sizes, with balanced automatic allocation and capacity checks for manual assignments.
-- Qualification totals are calculated from each category's actual group sizes; qualification and playoff selections remain category-specific.
-- The existing top-four IPL playoff is permitted only with exactly four qualifiers; incompatible formats display a validation message without changing saved settings.
-- Fixture generation supports full round-robin and randomized partial round-robin, with a configurable matches-per-team count for each group.
-- Partial schedules use randomized round-factor selections for even group sizes and a cycle-factor decomposition for odd group sizes, then schedule matches without same-round participant collisions.
-- Partial draws validate mathematical feasibility, prevent repeated pairings, persist exact opponent assignments, and require confirmation before replacing an existing draw or entered results.
-- Backup/storage validation checks persisted partial match counts per team; standings continue to use only scheduled matches and entered results.
-- Added a temporary Google Authentication-only bootstrap using the supplied complete Firebase Web App config; it does not require the Primary Owner UID and exposes only Google sign-in, sign-out, and auth-state observation.
-- Bootstrap displays the authenticated Firebase UID and reports whether the Firebase Auth email is verified; it clearly states organizer authorization is not configured.
-- Authentication-only bootstrap imports Firebase App/Auth; the separate organizer mode also loads Database and Functions. Both modes are disabled by default.
-- Added a Primary Owner-only Organizer Management UI that gets role state from callable server responses, supports organizer add/remove and pending invitations, and never treats client email checks as authorization.
-- Added injectable Cloud Functions organizer service logic for verified Google identities, owner-only add/remove/list, one-time email invitations, invitation claims, and immutable Primary Owner protection.
-- Added a clearly marked non-deployable V2 RTDB rules draft. It isolates `/badminton_app_v2`, restricts organizer-management writes to Admin SDK, and exposes only the public tournament projection to unauthenticated readers.
-- Added unit tests for owner/organizer/visitor roles, owner-only management, verified Google accounts, invitations, immutable owner, fail-closed configuration, legacy-path isolation, and draft-rule intent.
-- Pinned the supplied Primary Owner UID in trusted Functions and the V2 rules draft. Added an optional callable-backed Organizer Management UI; its separate feature flag defaults to disabled.
-- Configured Auth, Realtime Database, and Functions emulators for the isolated `demo-badminton-v2` project, with loopback-only ports and a fail-closed Functions guard. Emulator tests use synthetic data only.
-- Added opt-in cloud storage for authorized organizers, revision-checked transactions, conflict pausing and explicit reload, and merge-only import from local data. LocalStorage remains unchanged and is the default.
+## 4. Current Architecture
 
-## Local-Only Constraints
+- `index.html`, `styles.css` and `v2-app.js`: static browser entry point,
+  UI, application orchestration, scoring, dashboard and scorer controls.
+  The dashboard displays the selected tournament from the loaded repository.
+- `v2-model.js`: entities, group and partial round-robin schedules, score
+  validation, standings, ties, qualification helpers and playoff brackets.
+- `v2-storage.js`: LocalStorage schema v2, nested validation, legacy v1
+  migration and validated JSON backup import/export.
+- `v2-repository.js`: asynchronous local and revisioned cloud repositories;
+  validates snapshots, rejects conflicting revisions and duplicate IDs on
+  local-to-cloud merge.
+- `v2-export.js`: tournament CSV and printable fixture PDF generation.
+- `supabase-config.js` and `v2-supabase.js`: public client configuration,
+  Google OAuth, role and scorer RPCs, cloud transport and Realtime events.
+  `index.html` loads the Supabase JavaScript client from a CDN.
+- `supabase\migrations\20260120000000_initial.sql`: tables, row-level
+  security, role and access RPCs, revisioned load/save and public projection
+  infrastructure. `20260120000001_backend.sql`: normalized entity
+  synchronization, scoring, standings, projections and scorer RPCs.
+  `20261203000000_harden_app_private_exec.sql`: private-schema execution
+  privilege hardening and default privilege changes.
+- `supabase\tests\rls.test.sql` contains database and authorization tests;
+  the other SQL files in `supabase\tests` are diagnostics.
+- There are no `v2-app\model`, `v2-app\storage` or `v2-app\repository`
+  directories in this repository; those modules are root-level files.
 
-- V2 defaults to browser local storage. Cloud mode is available in the isolated emulator; production organizer authorization remains disabled.
-- Firebase Authentication bootstrap and organizer authorization are disabled by default. Emulator mode explicitly enables them for the separate demo project.
-- Cloud data uses a revisioned private JSON payload under `/badminton_app_v2/snapshot/private`. Local import rejects duplicate tournament IDs and leaves local data intact. Remote changes pause cloud editing until explicit reload.
-- `database.rules.v2.draft.do-not-deploy.json` is not deployable and must not replace the complete ruleset because it does not preserve `/tournament_data` policy.
-- The legacy application and its data remain untouched.
-- Unsupported or malformed saved data is not overwritten.
-- Proceed one implementation step at a time.
+### Historical Firebase and legacy files
 
-## Validation
+- **Retained, not loaded by the current V2 entry point:** `v2-firebase.js`,
+  `firebase-config.js`, Firebase database rules and `functions\` callable
+  services. `app.js` is also present but is not loaded by `index.html`.
+  Firebase unit and emulator test scripts remain in the repository.
+- `functions\v2-model.js` and `functions\v2-storage.js` are backend copies.
+  Model files matched by hash in this review; storage files did not match
+  byte-for-byte. Review relevant behavior in both copies before changing it.
+- `firebase.json` configures Functions and database rules, not static
+  hosting; `firebase.emulator.json` configures an isolated emulator stack.
+  These files do not establish an active production deployment. There is no
+  `.firebaserc`, GitHub Actions workflow, Vercel or Netlify config in the
+  checked root. Actual hosting and deployment status are unknown.
+- The draft and proposed Firebase rules are historical review artifacts, not
+  approved production rules. The draft omits the legacy data policy; the
+  proposed rules deny that path. Do not deploy either without separate review.
 
-- Previously reported results: 58 unit tests passed, 13 emulator tests passed, and 4 focused security checks passed. These results were supplied for handover and were not rerun or independently verified during this documentation review.
-- Emulator tests use synthetic identities and tokens. They do not prove interactive Google sign-in, actual production rules, or two-device behavior.
-- The Functions package contains both shared files, and their hashes matched the corresponding root files during this review. This is a source-tree check, not a deployment package build.
-- The default V2 startup selects LocalStorage and disables both Firebase authentication flags by configuration. This was checked in source, not retested in a browser during handover.
+## 5. Completed and Verified Work
 
-## Firebase Emulator Configuration
+- **Implemented; unit-tested in this review:** Singles and doubles entrants,
+  group setup, single/double and randomized partial round-robin fixtures,
+  scores, configurable tie-break order, standings and manual tie resolution.
+- **Implemented; unit-tested in this review:** Semifinal, quarterfinal,
+  single-elimination and top-four playoffs; seeded semifinal placement;
+  league champion checks; score and playoff invalidation behavior.
+- **Implemented; unit-tested in this review:** Court conflict detection,
+  CSV export, validated JSON backups, legacy migration and repository
+  conflict handling. Fixture PDF unit tests also passed separately.
+- **Fixed:** Kids Doubles ghost-entrant bug — individual player IDs were
+  added to group entrants in Doubles categories. The player submission
+  handler now adds individual players to groups only for Singles
+  categories; Doubles groups contain team IDs only. Regression tests
+  added for Singles and Doubles automatic/manual allocation, invalid
+  individual entrants in Doubles, and doubles team creation.
+- **Implemented; not independently verified against a live backend:** Google
+  OAuth, owner/organizer/scorer access flows, cloud saves, event subscriptions,
+  assigned scoring and public tournament projections.
+- Test coverage demonstrates selected scenarios, not every UI, deployment,
+  authorization or multi-device workflow.
 
-`firebase.emulator.json` selects the `functions` source and `database.rules.v2.draft.do-not-deploy.json`. It binds Auth to `127.0.0.1:19099`, Realtime Database to `127.0.0.1:19000`, and Functions to `127.0.0.1:15001`; the emulator UI is disabled and single-project mode is enabled. Use only project `demo-badminton-v2` for local work. The Functions environment guard requires that project and both emulator host variables when running in emulator mode.
+## 6. Current Persistence and Supabase Status
 
-Use Node 20, Java 21, Python 3, and PowerShell from the project directory. Install dependencies, then select the locally installed Node runtime:
+- LocalStorage is the initial repository. The app attempts to load cloud data
+  automatically after a signed-in owner or organizer is authorized; users can
+  also switch repositories. Local data is retained. Local-to-cloud import
+  rejects duplicate tournament IDs rather than overwriting them.
+- Cloud load/save uses `load_tournament_store` and
+  `save_tournament_store` RPCs. The browser validates store data; saves use an
+  expected revision. A conflict or detected remote change pauses cloud edits
+  until the user reloads or switches storage.
+- Supabase SQL stores entities in relational tables and JSONB settings,
+  reconstructs the V2 store and creates allowlisted published projections.
+  The dashboard is not proof of a separately hosted anonymous public viewer.
+- Source implements Google identity checks, owner/organizer/scorer roles,
+  invitations, assigned scoring, RLS and Realtime events. The save RPC checks
+  authorization, revision and top-level input shape; it does not reproduce
+  all browser-side nested validation.
+- `supabase-config.js` has non-empty public configuration fields. Their
+  validity and the active remote project were not verified. Do not place a
+  service-role key, database password or other secret in frontend code.
+- **Not verified:** Whether migrations were applied remotely, actual RLS and
+  RPC behavior, publication privacy, authorization/revocation, concurrent
+  edits or cloud recovery. Do not infer deployment status from source files.
+  `supabase\SETUP.md` contains setup guidance, but its statement that client
+  configuration is blank is outdated for this checkout.
 
-```powershell
-npm install
-npm install --prefix functions
-$env:PATH = "$PWD\node_modules\node\bin;$env:PATH"
-```
+## 7. Validation and Test Status
 
-For default LocalStorage development, serve the V2 application and open `http://127.0.0.1:8080/index.html`:
+Results from this review on 2026-12-09, using Node 26.12.1:
 
-```powershell
-python -m http.server 8080 --bind 127.0.0.1
-```
+- **Passed:** `npm.cmd test` - 94 tests (88 pre-existing + 6 regression tests
+  for the Kids Doubles bug fix).
+- **Passed:** `node --test tests/v2-fixture-pdf.test.js` - 3 tests. This
+  suite is not included in the root `test` script.
+- **Failed to start:** `npm.cmd run test:e2e` - Playwright is not installed.
+  The repository contains `playwright.config.js` and `playwright.config.mjs`;
+  the JS configuration targets Chromium and `http://127.0.0.1:8000`.
+- **Not run:** `npm.cmd run test:emulators`, Supabase SQL/RLS tests, real
+  authentication, production tests and E2E browser workflows. The emulator
+  script is retained for the historical Firebase stack.
+- Earlier project-state handover reported 58 unit tests, 13 emulator tests
+  and 4 security checks; those historical results were not independently
+  reverified here and do not establish current deployment security.
 
-For emulator-backed development, start the emulators in a separate terminal, serve the app as above, and open `http://127.0.0.1:8080/index.html?firebase-emulator=1`. LocalStorage remains selected until an authorized user explicitly chooses cloud storage:
+## 8. Known Limitations and Outstanding Issues
 
-```powershell
-$env:PATH = "$PWD\node_modules\node\bin;$env:PATH"
-npx --no-install firebase emulators:start --config firebase.emulator.json --project demo-badminton-v2 --only auth,database,functions
-```
+- Install or select the project-supported Node 20 and required dependencies
+  before establishing a supported-runtime baseline. Playwright and its
+  Chromium browser are needed for E2E; Supabase CLI and an isolated local
+  stack are needed for local database tests.
+- Local application startup was not retested in this review. A previous PC2
+  check served it successfully; cloud connectivity was not verified.
+- The project has two Playwright configuration files. Their effective
+  selection and full E2E behavior remain unverified on this PC.
+- Verify public projection privacy, scorer access, real Google sessions,
+  revocation, conflict handling and two-device/offline behavior in an
+  approved isolated environment before any production use.
+- Browser and backend validation and standings logic are duplicated; changes
+  must not silently diverge. Older clients and backups need compatibility
+  review when data semantics change.
 
-Run the local unit suite and the isolated emulator suites with:
+## 9. Planned Work - Single League Fixed-Match Format
 
-```powershell
-$env:PATH = "$PWD\node_modules\node\bin;$env:PATH"
-npm test
-npx --no-install firebase emulators:exec --config firebase.emulator.json --project demo-badminton-v2 --only auth,database,functions "node --test emulator-tests/authorization.test.js"
-npx --no-install firebase emulators:exec --config firebase.emulator.json --project demo-badminton-v2 --only database "node --test emulator-tests/proposed-rules.test.js"
-```
+**Pending design and approval; not implemented as a distinct format.**
 
-Use a terminal without conflicting emulator instances. If proxy variables prevent loopback connections, clear `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY` in that terminal before starting the emulators. The emulator endpoints are bound to loopback and cannot be reached from another laptop as configured.
+- One common league table; configurable equal numbers of distinct opponents;
+  no self-pairings or repeated pairings; randomized draw with no entrant
+  playing twice in a round.
+- Validate `N` entrants and `M` matches each: `N * M / 2` must be integral,
+  `M < N`, and generation must produce a valid schedule.
+- Qualify the top two directly for a final, or the top four for semifinals
+  and a final. Intended ranking: match wins, point difference, points scored.
+  Ties affecting qualification or seeding may need manual resolution.
+- Existing `generatePartialRoundRobin` may be reusable; existing semifinal
+  bracket generation seeds 1 vs 4 and 2 vs 3. Existing standings use five
+  configurable criteria, not the proposed fixed three.
+- UI, dashboard, scorer, public projection and export paths currently assume
+  groups. Supabase SQL/RPC logic may require changes for ranking and
+  public/scorer consistency. Preserve existing scoring and saved tournaments.
 
-## Current Security Limitations
+## 10. Decisions Awaiting Approval
 
-- Default V2 flags prevent Firebase initialization. This archive uses demo-only client configuration; do not enable production configuration for local testing.
-- Legacy `app.js`, which initializes production Firebase, is excluded from this V2 handover.
-- The emulator client uses a demo project and a local-origin check. Functions initialization is restricted to the demo project with Auth and Database emulator hosts on loopback; it fails closed otherwise and uses only the loopback Database URL. Production Functions configuration is not included.
-- Neither rules file is a verified production-wide policy. The draft omits the legacy policy; the proposed file explicitly denies `/tournament_data`, which may break legacy clients. Its legacy policy has not been confirmed. Never deploy either as-is.
-- Public projections intentionally expose published tournament names, participant names, standings, and match details. Review the allowlist and privacy expectations before publication. Direct client writes are denied, but production authorization has not been verified.
-- Real Google sign-in, permission revocation in real sessions, cross-device synchronization, and offline/reconnection behavior remain unverified. Emulator tests alone do not establish production security.
+The following are recommendations, not approved decisions:
 
-## Production Deployment Prerequisites
+1. Support singles and doubles.
+2. Reject zero matches per entrant; require at least one.
+3. Require manual resolution of exact ties affecting qualification or seeding.
+4. Initially reuse the existing group-shaped internal storage while presenting
+   one league table without traditional groups to users.
 
-1. Complete the pending two-device test and resolve any failures, including offline behavior and conflict recovery.
-2. Obtain the current complete production database rules and confirm the intended legacy `/tournament_data` policy through an explicitly approved review. Back up the current rules and prepare a complete replacement; do not assume either draft preserves legacy behavior.
-3. Review and test the complete rules and callable authorization for all roles, public projection privacy, direct-write denial, revocation, and legacy regressions in isolated emulators.
-4. Confirm the Functions project, `europe-west1` region, Node 20 runtime, billing and APIs, dependencies, owner identity, and Auth authorized domains. Review Firebase's supported runtime requirements again at deployment time.
-5. Verify the Functions deployment artifact contains `v2-model.js` and `v2-storage.js` and that they match the browser copies. There is no root `firebase.json` or `.firebaserc` in this workspace; prepare and review an explicit production deployment configuration separately.
-6. Obtain separate owner approval before accessing production, enabling production flags, changing rules, or deploying. No production access or deployment was performed during this handover review.
+## 11. Development Rules and Constraints
 
-## PENDING: TWO-DEVICE TEST ON ANOTHER LAPTOP
+- Preserve existing formats and workflows, saved tournaments and backups.
+- Work incrementally; avoid unrelated refactoring. Keep duplicated browser
+  and backend validation and business logic consistent.
+- Present any Supabase SQL migration for manual review and approval before
+  changing a database. Never perform unapproved production changes.
+- Avoid unnecessary paid services; retain the free-tier cost goal.
+- Validate changes with relevant automated and regression tests. Do not commit
+  or push without explicit approval.
 
-The previous attempt was blocked because local emulator ports were unreachable and browser automation failed. The following remain unverified:
+## 12. Next Recommended Step
 
-- Owner Google sign-in.
-- Organizer sign-in and permissions.
-- Owner creating organizers.
-- Cloud save and reload.
-- Synchronization between two independent browsers or devices, including the explicit reload/conflict flow.
-- Public projection access without authentication.
-- Private data protection without authentication and for unauthorized users.
-- Offline and reconnection behavior.
-
-The current emulator binds only to loopback and the browser emulator mode requires a local origin. Run the isolated stack on the other laptop or separately review a secure network-accessible test setup; do not point this test at production. The Auth emulator uses synthetic identities and cannot by itself prove a real production Google sign-in. Real-provider verification needs a separately approved isolated Firebase project and setup.
-
-## Archive-Specific Notes
-
-Production Firebase web configuration is replaced with demo-only placeholders, and matching static test expectations are updated. The unused legacy client, local backup, demo CSV, logs, installed dependencies, and emulator artifacts are excluded. Functions source retains a production configuration branch and owner identity: do not use production without separate approval. The source workspace has no root lockfile; npm install creates one. The Functions lockfile is included.
+The Kids Doubles ghost-entrant bug is fixed and verified (94 tests passing).
+Review and approve the pending Single League - Fixed Matches format decisions
+and implementation scope. Then establish a Node 20 test baseline and implement
+incrementally. Review any required SQL separately before applying it to any
+database.

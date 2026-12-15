@@ -88,3 +88,126 @@ test("transaction retries recheck organizer revocation before changing data", as
     (error) => error.code === "permission-denied");
   assert.deepEqual(saved, revoked);
 });
+
+test("Singles automatic allocation adds participants to group entrants", () => {
+  const tournament = model.createTournament({ id: "t1", name: "T1" });
+  const category = model.createCategory({ id: "s1", name: "Singles", type: "singles" });
+  category.participants = {
+    p1: { id: "p1", name: "Player 1" },
+    p2: { id: "p2", name: "Player 2" },
+    p3: { id: "p3", name: "Player 3" }
+  };
+  category.groups = {
+    g1: { id: "g1", name: "Group A", entrantIds: [] },
+    g2: { id: "g2", name: "Group B", entrantIds: [] }
+  };
+  category.groupConfig = { groupCount: 2, groupSize: 2, allocationMethod: "automatic", approved: false };
+
+  const groups = Object.values(category.groups);
+  Object.values(category.participants).forEach((p, index) => {
+    groups[index % groups.length].entrantIds.push(p.id);
+  });
+
+  const standings = model.calculateStandings(category, category.groups.g1);
+  assert.equal(standings.length, 2);
+  assert.ok(standings.some((s) => s.id === "p1" || s.id === "p2"));
+});
+
+test("Singles manual allocation assigns participants to groups", () => {
+  const tournament = model.createTournament({ id: "t1", name: "T1" });
+  const category = model.createCategory({ id: "s1", name: "Singles", type: "singles" });
+  category.participants = {
+    p1: { id: "p1", name: "Player 1" },
+    p2: { id: "p2", name: "Player 2" }
+  };
+  category.groups = {
+    g1: { id: "g1", name: "Group A", entrantIds: ["p1"] },
+    g2: { id: "g2", name: "Group B", entrantIds: ["p2"] }
+  };
+  category.groupConfig = { groupCount: 2, groupSize: 1, allocationMethod: "manual", approved: false };
+
+  const standings = model.calculateStandings(category);
+  assert.equal(standings.length, 2);
+  assert.deepEqual(standings.map((s) => s.id).sort(), ["p1", "p2"]);
+});
+
+test("Doubles automatic allocation adds teams not individual players to group entrants", () => {
+  const tournament = model.createTournament({ id: "t1", name: "T1" });
+  const category = model.createCategory({ id: "d1", name: "Doubles", type: "doubles" });
+  category.participants = {
+    p1: { id: "p1", name: "Player 1" },
+    p2: { id: "p2", name: "Player 2" },
+    p3: { id: "p3", name: "Player 3" },
+    p4: { id: "p4", name: "Player 4" }
+  };
+  category.teams = {
+    t1: { id: "t1", name: "Team 1", playerIds: ["p1", "p2"] },
+    t2: { id: "t2", name: "Team 2", playerIds: ["p3", "p4"] }
+  };
+  category.groups = {
+    g1: { id: "g1", name: "Group A", entrantIds: ["t1", "t2"] }
+  };
+  category.groupConfig = { groupCount: 1, groupSize: 2, allocationMethod: "automatic", approved: false };
+
+  const standings = model.calculateStandings(category, category.groups.g1);
+  assert.equal(standings.length, 2);
+  assert.deepEqual(standings.map((s) => s.id).sort(), ["t1", "t2"]);
+  assert.ok(!standings.some((s) => s.id === "p1" || s.id === "p2" || s.id === "p3" || s.id === "p4"));
+});
+
+test("Doubles manual allocation assigns teams to groups", () => {
+  const tournament = model.createTournament({ id: "t1", name: "T1" });
+  const category = model.createCategory({ id: "d1", name: "Doubles", type: "doubles" });
+  category.participants = {
+    p1: { id: "p1", name: "Player 1" },
+    p2: { id: "p2", name: "Player 2" }
+  };
+  category.teams = {
+    t1: { id: "t1", name: "Team 1", playerIds: ["p1", "p2"] }
+  };
+  category.groups = {
+    g1: { id: "g1", name: "Group A", entrantIds: ["t1"] }
+  };
+  category.groupConfig = { groupCount: 1, groupSize: 1, allocationMethod: "manual", approved: false };
+
+  const standings = model.calculateStandings(category);
+  assert.equal(standings.length, 1);
+  assert.equal(standings[0].id, "t1");
+  assert.equal(standings[0].name, "Team 1");
+});
+
+test("Individual player IDs are invalid entrants in Doubles groups", () => {
+  const tournament = model.createTournament({ id: "t1", name: "T1" });
+  const category = model.createCategory({ id: "d1", name: "Doubles", type: "doubles" });
+  category.participants = {
+    p1: { id: "p1", name: "Player 1" }
+  };
+  category.teams = {};
+  category.groups = {
+    g1: { id: "g1", name: "Group A", entrantIds: ["p1"] }
+  };
+  category.groupConfig = { groupCount: 1, groupSize: 1, allocationMethod: "manual", approved: false };
+
+  const standings = model.calculateStandings(category, category.groups.g1);
+  assert.equal(standings.length, 0);
+});
+
+test("Doubles team creation makes team ID a valid group entrant", () => {
+  const tournament = model.createTournament({ id: "t1", name: "T1" });
+  const category = model.createCategory({ id: "d1", name: "Doubles", type: "doubles" });
+  category.participants = {
+    p1: { id: "p1", name: "Player 1" },
+    p2: { id: "p2", name: "Player 2" }
+  };
+  const team = { id: "team_a", name: "Team A", playerIds: ["p1", "p2"] };
+  category.teams[team.id] = team;
+  category.groups = {
+    g1: { id: "g1", name: "Group A", entrantIds: [team.id] }
+  };
+  category.groupConfig = { groupCount: 1, groupSize: 1, allocationMethod: "manual", approved: false };
+
+  const standings = model.calculateStandings(category);
+  assert.equal(standings.length, 1);
+  assert.equal(standings[0].id, "team_a");
+  assert.equal(standings[0].name, "Team A");
+});

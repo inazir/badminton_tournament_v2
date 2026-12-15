@@ -2118,7 +2118,7 @@ document.getElementById("player-form").addEventListener("submit", (event) => {
   } else {
     const player = TournamentModel.createParticipant({ name });
     category.participants[player.id] = player;
-    addEntrantToGroups(category, player.id);
+    if (category.type === "singles") addEntrantToGroups(category, player.id);
   }
   closePlayerForm();
   renderParticipants();
