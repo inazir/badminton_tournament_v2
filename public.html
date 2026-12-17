@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Public Tournament</title><link rel="stylesheet" href="styles.css"></head><body>
+<main style="max-width:900px;margin:auto;padding:16px"><h1 id="title">Public tournament</h1>
+<p id="updated" class="context-text"></p><div id="content">Loading…</div></main>
+<script src="supabase-config.js"></script>
+<script>
+const id=new URLSearchParams(location.search).get("t");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function load(){
+ if(!id){document.getElementById("content").textContent="No tournament specified.";return;}
+ try{
+  const cfg=window.V2_SUPABASE_CONFIG;
+  const r=await fetch(`${cfg.url}/rest/v1/published_tournaments?tournament_id=eq.${encodeURIComponent(id)}&select=data,updated_at`,
+   {headers:{apikey:cfg.anonKey,Authorization:`Bearer ${cfg.anonKey}`}});
+  if(!r.ok)throw new Error(r.status);
+  const rows=await r.json();
+  if(!rows.length){document.getElementById("content").textContent="This tournament is not published or is unavailable.";return;}
+  const d=rows[0].data;
+  document.getElementById("title").textContent=d.name||"Tournament";
+  document.getElementById("updated").textContent="Last updated "+new Date(rows[0].updated_at).toLocaleString()+" · Proposed times are informational only.";
+  document.getElementById("content").innerHTML=(d.categories||[]).map(c=>`
+   <section class="card"><h2>${esc(c.name)}</h2>
+   ${(c.groups||[]).map(g=>`<h3>${esc(g.name)} standings</h3><table><thead><tr><th>#</th><th>Entrant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>MP</th><th>PF</th><th>PA</th><th>PD</th></tr></thead>
+   <tbody>${(g.standings||[]).map(s=>`<tr><td>${esc(s.rank)}</td><td>${esc(s.name)}</td><td>${esc(s.played)}</td><td>${esc(s.wins)}</td><td>${esc(s.draws)}</td><td>${esc(s.losses)}</td><td>${esc(s.matchPoints)}</td><td>${esc(s.pointsFor)}</td><td>${esc(s.pointsAgainst)}</td><td>${esc(s.pointDifference)}</td></tr>`).join("")}</tbody></table>`).join("")}
+   <h3>Fixtures</h3><ul>${(c.matches||[]).map(m=>`<li>${esc(m.first||"")} vs ${esc(m.second||"")} — ${esc(m.status||"")} ${esc(m.resultType||"")} ${esc((m.games||[]).map(g=>`${g.first}-${g.second}`).join(", "))} ${m.time?`· proposed ${esc(m.time)}`:""} ${m.court?`· ${esc(m.court)}`:""}</li>`).join("")}</ul>
+   ${c.champion?`<p><strong>Champion: ${esc(c.champion)}</strong></p>`:""}
+   </section>`).join("");
+ }catch(e){/* keep existing content on transient error */}
+}
+load(); setInterval(load,15000);
+</script></body></html>

@@ -1012,11 +1012,62 @@ test("tournament CSV export includes standings and schedules with safe spreadshe
   assert.ok(contents.includes('"group_match"'));
   assert.ok(contents.includes('"playoff_match"'));
   const rows = contents.split("\r\n");
-  assert.ok(rows[0].endsWith('"champion","court","match_time"'));
-  assert.ok(rows.find((row) => row.startsWith('"group_match"')).endsWith('"Court A","09:15"'));
-  assert.ok(rows.find((row) => row.startsWith('"playoff_match"')).endsWith('"\'=Court B","10:30"'));
-  assert.ok(rows.find((row) => row.startsWith('"category"')).endsWith('"",""'));
+  assert.ok(rows[0].endsWith('"champion","court","match_time","main_referee","assistant_referee_1","assistant_referee_2"'));
+  assert.ok(rows.find((row) => row.startsWith('"group_match"')).endsWith('"Court A","09:15","","",""'));
+  assert.ok(rows.find((row) => row.startsWith('"playoff_match"')).endsWith('"\'=Court B","10:30","","",""'));
+  assert.ok(rows.find((row) => row.startsWith('"category"')).endsWith('"","","","",""'));
   assert.ok(contents.includes(`"'=HYPERLINK(""x"")"`));
   assert.ok(contents.includes('"Player, ""B"""'));
   assert.equal(csv.fileName(tournament).includes("/"), false);
+});
+
+test("semifinal-third-place bracket and CSV import validation", () => {
+  const b = model.generatePlayoffBracket(["A1","B1","A2","B2"], "semifinal-third-place", bestOfThree);
+  assert.equal(b.matches.SF1.t1, "A1"); assert.equal(b.matches.SF1.t2, "B2");
+  assert.equal(b.matches.THIRD.t1.outcome, "loser"); assert.equal(b.matches.FINAL.t1.outcome, "winner");
+  assert.equal(model.validatePlayoffQualifierCount("semifinal-third-place", 4), "");
+  const ok = model.parsePlayerCsv("player,partner,team\nAlice,Ben,A+B", "doubles", []);
+  assert.equal(ok.errors.length, 0); assert.equal(ok.rows[0].team, "A+B");
+  const dup = model.parsePlayerCsv("Alice\nAlice", "singles", []);
+  assert.ok(dup.errors.some(e => /duplicate/.test(e)));
+  const bad = model.parsePlayerCsv("Alice,Ben", "doubles", []);
+  assert.ok(bad.errors.some(e => /team name/.test(e)));
+  const one = model.validateMatchGames([{s1:"21",s2:"10"}], {...bestOfThree, gamesPerMatch:1});
+  assert.equal(one.valid, true); assert.equal(one.winnerIndex, 0);
+});
+
+test("CSV quoted commas parse correctly", () => {
+  const r = model.parsePlayerCsv('player,partner,team\n"Smith, Alice","Ben ""B"" Lee","Smith, Alice + Ben"', "doubles", []);
+  assert.equal(r.errors.length, 0);
+  assert.equal(r.rows[0].player, "Smith, Alice");
+  assert.equal(r.rows[0].partner, 'Ben "B" Lee');
+});
+
+test("referee management validation and auto assignment", () => {
+  const t = model.createTournament({name:"T"});
+  const ext = model.createReferee({name:"External Ref"});
+  const playerRef = model.createReferee({name:"Player One", playerId:"p1"});
+  t.referees[ext.id]=ext; t.referees[playerRef.id]=playerRef;
+  assert.equal(model.validateRefereeAssignment(t,{},{main:ext.id,assistants:[playerRef.id]}),null);
+  assert.match(model.validateRefereeAssignment(t,{},{main:ext.id,assistants:[ext.id]}),/multiple/);
+  assert.match(model.validateRefereeAssignment(t,{},{main:"nope",assistants:[]}),/does not belong/);
+  const cat={matches:{m1:{id:"m1",t1:"p1",t2:"p2"},m2:{id:"m2",t1:"p3",t2:"p4",referees:{main:ext.id,assistants:[]}}}};
+  const plan=model.autoAssignReferees(t,cat);
+  assert.equal(JSON.stringify(plan),JSON.stringify([{matchId:"m1",refereeId:ext.id}]));
+});
+
+test("WO/RET/DISQ and scheduling warnings are advisory", () => {
+  const scoring={gamesPerMatch:1,gamePointsToWin:21,winningMargin:2,maxPoints:30,winPoints:2,drawPoints:1,lossPoints:0,policyVersion:2};
+  for (const rt of ["walkover","retirement","disqualification"]) {
+    const r=model.getMatchResult({status:"completed",resultType:rt,winnerId:"a",t1:"a",t2:"b",games:[]},scoring);
+    assert.equal(r.valid,true); assert.equal(r.winnerIndex,0); assert.equal(JSON.stringify(r.pointsScored),"[0,0]");
+  }
+  assert.equal(model.getMatchResult({status:"completed",resultType:"walkover",winnerId:"x",t1:"a",t2:"b",games:[]},scoring).valid,false);
+  const t={scheduling:{matchDurationMinutes:30,minRestMinutes:20,warningsEnabled:true}};
+  const cat={teams:{},matches:{m1:{id:"m1",t1:"a",t2:"b",time:"10:00",courtId:"c1"},m2:{id:"m2",t1:"a",t2:"c",time:"10:15",courtId:"c1"},m3:{id:"m3",t1:"a",t2:"d",time:"11:00",courtId:"c2"}}};
+  const w=model.schedulingWarnings(t,cat);
+  assert.ok(w.some(x=>x.type==="court")); assert.ok(w.some(x=>x.type==="player"));
+  // scoring independence: result entry has no scheduling gate
+  const scored=model.getMatchResult({status:"completed",resultType:"win",t1:"a",t2:"b",time:"09:00",courtId:"c1",games:[{s1:21,s2:10}]},scoring);
+  assert.equal(scored.winnerIndex,0);
 });

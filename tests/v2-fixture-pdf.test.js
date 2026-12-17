@@ -197,3 +197,61 @@ test("empty categories render safely and export filename is sanitized", () => {
   assert.doesNotMatch(html, /<table class="fixture-table"/);
   assert.equal(pdf.fileName({ name: "Club/City?", categories: {} }), "Club-City- - fixtures.pdf");
 });
+
+test("Fixed-Match League CSV and printable sheet show format, status and standings", () => {
+  const csv = vm.runInContext("TournamentCsv;", context);
+  const scoring = {
+    gamePointsToWin: 21, gamesPerMatch: 1, winningMargin: 2, maxPoints: 30,
+    winPoints: 2, drawPoints: 1, lossPoints: 0, policyVersion: 2,
+    tieBreakers: ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"]
+  };
+  const fixedTournament = {
+    id: "fixed-open", name: "Fixed Open", status: "open", courts: {},
+    categories: {
+      fixed: {
+        id: "fixed", name: "Fixed Singles", type: "singles",
+        format: "single-league-fixed-matches",
+        fixedLeague: {
+          matchesPerEntrant: 1, entrantIds: ["a", "b", "c", "d"],
+          targetDegrees: { a: 1, b: 1, c: 1, d: 1 }, adjustment: null,
+          generation: { rounds: 1 }, cancelledResolutionConfirmed: false
+        },
+        participants: {
+          a: { id: "a", name: "Alice" }, b: { id: "b", name: "Bob" },
+          c: { id: "c", name: "Carol" }, d: { id: "d", name: "Dana" }
+        },
+        teams: {}, groups: {}, scoring,
+        fixtures: { type: "single-league-fixed-matches", rounds: 1, byes: [] },
+        matches: {
+          m1: {
+            id: "m1", groupId: "league", leg: 1, round: 1, t1: "a", t2: "b",
+            games: [{ s1: "21", s2: "10" }], status: "completed",
+            resultType: "win", officialScore: true, court: "", time: ""
+          },
+          m2: {
+            id: "m2", groupId: "league", leg: 1, round: 1, t1: "c", t2: "d",
+            games: [{ s1: "20", s2: "0" }], status: "suspended",
+            resultType: "no-result", officialScore: false,
+            retainedPartialScore: true, court: "", time: ""
+          }
+        },
+        playoffs: { qualifierIds: ["a"], matches: {} }
+      }
+    }
+  };
+
+  const csvText = csv.toCsv(fixedTournament);
+  assert.match(csvText, /category_format/);
+  assert.match(csvText, /single-league-fixed-matches/);
+  assert.match(csvText, /"standing"[\s\S]*"League"[\s\S]*"Alice"[\s\S]*"yes"/);
+  assert.match(csvText, /"suspended","no-result","false"/);
+  assert.doesNotMatch(csvText, /20-0/);
+
+  const html = pdf.toHtml(fixedTournament, "fixed");
+  assert.match(html, /Single League – Fixed Matches/);
+  assert.match(html, /<h3>League<\/h3>/);
+  assert.match(html, /League standings/);
+  assert.match(html, /suspended · no-result/);
+  assert.match(html, /completed · win · official 21-10/);
+  assert.doesNotMatch(html, /Group league/);
+});
