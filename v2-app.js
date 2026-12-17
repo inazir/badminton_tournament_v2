@@ -1572,6 +1572,10 @@ document.addEventListener("click", (event) => { try { if(!event.target.closest?.
       else category.cancelledResolutionConfirmed = false;
     }
   }
+  const _ra={main:value("referee-main")||null,assistants:[value("referee-a1"),value("referee-a2")].filter(Boolean)};
+  const _re=TournamentModel.validateRefereeAssignment(getSelectedTournament(),match,_ra);
+  if(_re){errorElement.textContent=_re;return;}
+  match.referees=_ra;
   matchDrafts.delete(matchId);
   saveV2State();
   renderFixtures();
