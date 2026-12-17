@@ -1478,6 +1478,7 @@ document.getElementById("fixture-list").addEventListener("click", (event) => { t
     return;
   }
   if (button.dataset.matchAction !== "save") return;
+  errorElement.textContent = "Saving match…";
 
   const value = (field) => row.querySelector(`[data-field="${field}"]`)?.value.trim() || "";
   const scoreResult = readGameScoreInputs(row, category.scoring);
