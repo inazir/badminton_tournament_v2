@@ -548,7 +548,7 @@ document.getElementById("tournament-form").addEventListener("submit", (event) =>
       description: document.getElementById("tournament-description").value.trim()
     });
     v2Store.tournaments[tournament.id] = tournament;
-    selectedTournamentId = tournament.id;
+    selectedTournamentId = tournament.id; persistSelection();
   }
 
   closeTournamentForm();
@@ -576,7 +576,7 @@ document.getElementById("tournament-list").addEventListener("click", (event) => 
   if (button.dataset.action === "edit") {
     openTournamentForm(tournament);
   } else if (button.dataset.action === "select") {
-    selectedTournamentId = tournament.id;
+    selectedTournamentId = tournament.id; persistSelection();
     selectedCategoryId = null;
     renderTournaments();
     renderParticipants();
