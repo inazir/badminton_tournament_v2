@@ -34,7 +34,10 @@ const TournamentCsv = (() => {
     "point_difference",
     "champion",
     "court",
-    "match_time"
+    "match_time",
+    "main_referee",
+    "assistant_referee_1",
+    "assistant_referee_2"
   ];
 
   function csvCell(value) {
@@ -69,6 +72,7 @@ const TournamentCsv = (() => {
       : category.format || "group-round-robin";
   }
 
+  let currentReferees={};
   function matchRow(type, match, firstName, secondName, label, category, groupName = "") {
     const result = TournamentModel.getMatchResult(match, category.scoring);
     return {
@@ -91,7 +95,10 @@ const TournamentCsv = (() => {
       points: result.valid && result.officialScore && result.enteredGamesCount
         ? result.pointsScored.join("-") : "",
       court: match.court,
-      match_time: match.time
+      match_time: match.time,
+      main_referee: currentReferees[match.referees?.main]?.name || "",
+      assistant_referee_1: currentReferees[(match.referees?.assistants||[])[0]]?.name || "",
+      assistant_referee_2: currentReferees[(match.referees?.assistants||[])[1]]?.name || ""
     };
   }
 
@@ -99,6 +106,7 @@ const TournamentCsv = (() => {
     if (!tournament || typeof tournament.name !== "string" || !tournament.categories) {
       throw new TypeError("A valid tournament is required for CSV export.");
     }
+    currentReferees = tournament.referees || {};
     const rows = [];
     Object.values(tournament.categories).forEach((category) => {
       const entrants = category.type === "doubles" ? category.teams : category.participants;
