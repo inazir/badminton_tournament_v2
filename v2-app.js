@@ -1451,7 +1451,7 @@ document.getElementById("round-robin-type").addEventListener("change", () => {
     if (category && isFixedLeague(category)) updateFixedFixtureOptions(category);
   }));
 
-document.getElementById("fixture-list").addEventListener("click", (event) => {
+document.getElementById("fixture-list").addEventListener("click", (event) => { try {
   const button = event.target.closest("button[data-match-action]");
   if (!button) return;
   const row = button.closest(".match-editor");
@@ -1567,6 +1567,7 @@ document.getElementById("fixture-list").addEventListener("click", (event) => {
   renderStandings();
   renderPlayoffs();
   saveV2State();
+} catch (error) { const row=event.target.closest(".match-editor"); const el=row?.querySelector(".match-error"); if(el) el.textContent=`Save failed: ${error.message}`; }
 });
 
 document.getElementById("fixture-config-form").addEventListener("submit", (event) => {
