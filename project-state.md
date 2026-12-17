@@ -1,228 +1,184 @@
 # Project State
 
-Review date: 2026-12-09. Statuses distinguish source implementation from
+Review date: 2026-12-16. Statuses distinguish source implementation from
 runtime or deployment verification.
 
-## 1. Current Project Status
+## 1. Current status
 
-- **Implemented:** Badminton Tournament Manager V2 is a browser application
-  with tournament, category, entrant, group, fixture, scoring, standings,
-  playoff, dashboard and export workflows.
-- **Implemented:** Supabase is the selected cloud persistence platform.
-  LocalStorage remains available. Supabase Free was selected to support the
-  $0-cost goal; the current project's actual plan and charges were not checked.
-- **Not verified:** Cloud deployment, real Google sign-in, permissions,
-  two-device synchronization, offline recovery and production readiness.
-- **Pending:** The proposed Single League - Fixed Matches format has not been
-  approved or implemented as a distinct format.
+- **Implemented:** Badminton Tournament Manager V2 is a static browser
+  application with tournament, category, entrant, group, fixture, scoring,
+  standings, playoff, dashboard, CSV, printable fixture-sheet and JSON backup
+  workflows.
+- **Implemented in source:** Supabase Google OAuth, owner/organizer/scorer
+  roles, invitations and requests, assigned-scorer submissions, revisioned
+  cloud load/save, Realtime invalidation and allowlisted published-tournament
+  projections. LocalStorage remains available.
+- **Owner-reported, not independently verified:** Supabase Free is used and
+  production hosting exists.
+- **Not verified:** Production URL, hosting provider, deployed commit,
+  remotely applied migrations, live Auth/RLS/Realtime configuration, backup
+  state, two-device synchronisation, offline recovery and production
+  readiness.
+- **Pending:** Single League - Fixed Matches has not been approved or
+  implemented as a distinct format.
+- **Retained:** Firebase code, rules, Functions and tests remain in the
+  repository. Firebase is not loaded by the current `index.html`. No decision
+  has been made to delete it or treat it as a supported rollback path.
 
-## 2. Current Development Environment
+## 2. Phase 1 branch
 
-PC2 is Windows 11 Enterprise, 64-bit. The following were checked on
-2026-12-09:
+Phase 1, **Stabilisation and Reproducible Baseline**, was approved on
+2026-12-16 and is being prepared on branch
+`phase-1/stabilisation-baseline`, starting from checkpoint
+`12a7b9389eb981ac56d9ddd7647dfd3831849724`.
 
-- **Verified:** Node.js 26.12.1, npm 11.20.0, Python 3.14.10, Git 2.56.0
-  for Windows and Java 21.0.11 run from the terminal.
-- **Missing in checked locations:** Node 20 on PATH or in the checked
-  project and user installation paths. The root package specifies Node
-  20.19.5; `functions\package.json` specifies Node 20.
-- **Missing:** Root and Functions `node_modules`, the project Playwright
-  package and the default Playwright browser cache. No custom browser cache
-  was checked in this review.
-- **Missing:** Supabase CLI on PATH.
-- **Previously verified, not retested in this review:** Python's local HTTP
-  server served the application and it opened in LocalStorage mode.
-- **Not verified:** Cloud connectivity or installed Node versions outside
-  the checked locations. No dependencies were installed during this review.
+The branch must not be merged into `main`, deployed, or applied to production
+Supabase without separate approval.
 
-## 3. Repository and Git Status
+### Completed in Phase 1 source changes
 
-- **Verified before this documentation edit:** Branch `main`, tracking
-  `origin/main`, with a clean working tree. `origin` points to the intended
-  GitHub repository over HTTPS; no remote network check was performed here.
-- **Verified HEAD:** `f220e76b678362b369b947b6cb6b4cabdd282772`,
-  `chore: checkpoint V2 cloud persistence and tournament workflows`.
-- PC2 was transferred from a ZIP and subsequently connected to Git history.
-  Before this documentation edit, all 57 project files matched the external
-  transfer backup by SHA-256. The Git metadata is excluded from that backup
-  comparison. This documentation update intentionally changes this file.
-- A prior `git fetch origin` timed out; a direct fetch of the same HTTPS URL
-  succeeded. `origin/main` is a local tracking reference, not proof that the
-  remote has not changed since the last fetch.
+- **A. Security:** `escapeHtml` now escapes ampersands, angle brackets and both
+  quote characters, making it safe for text and quoted attributes. Regression
+  tests cover malicious tournament, group, player and team names and check
+  quoted attribute interpolations in `v2-app.js`.
+- **B. Supabase SQL:** A new migration,
+  `20261216000000_fix_scorer_request_review.sql`, maps client actions
+  `approve`/`reject` to stored statuses `approved`/`rejected`, deduplicates
+  tournament IDs and limits approval to 100 tournaments. It is prepared for
+  staging only and has **not** been applied to production. The pgTAP plan was
+  increased from 54 to 63 assertions to cover invalid actions, approval,
+  duplicate tournament IDs, assignment/role creation and rejection.
+- **C. Data integrity:**
+  - Corrupt or unsupported LocalStorage data is preserved under
+    `badmintonTournamentManagerV2:recovery`; the original value is left
+    untouched, the recovery copy can be exported, and a validated JSON backup
+    can be imported to recover.
+  - Schema-v1 migration preserves the original raw value under
+    `badmintonTournamentManagerV2:pre-migration-backup` before overwriting it.
+  - Legacy `s1`/`s2` scores are migrated even when `games` is an empty array.
+  - Legacy match time ranges such as `10:00-10:20` render as editable text,
+    are validated, and are preserved when saving scores. Single times retain
+    the browser time picker.
+  - The same storage changes were applied to `functions/v2-storage.js`.
+    Its pre-existing empty-playoff validation difference from the browser copy
+    was intentionally left unchanged in Phase 1.
+- **D. Testing:** The standard test command includes fixture-PDF and security
+  tests. Playwright has one configuration, starts the local static server
+  automatically, and defines desktop and mobile Chromium projects. Browser
+  regression tests cover the actual Kids Doubles player form, malicious names,
+  corrupt-data recovery and legacy time-range preservation. GitHub Actions CI
+  is prepared for Node 20 unit tests, desktop/mobile Playwright tests and
+  local Supabase migration/pgTAP tests.
+- **E. Documentation:** This file and `supabase/SETUP.md` distinguish verified
+  source state from unverified production state.
 
-## 4. Current Architecture
+## 3. Architecture
 
-- `index.html`, `styles.css` and `v2-app.js`: static browser entry point,
-  UI, application orchestration, scoring, dashboard and scorer controls.
-  The dashboard displays the selected tournament from the loaded repository.
-- `v2-model.js`: entities, group and partial round-robin schedules, score
-  validation, standings, ties, qualification helpers and playoff brackets.
-- `v2-storage.js`: LocalStorage schema v2, nested validation, legacy v1
-  migration and validated JSON backup import/export.
-- `v2-repository.js`: asynchronous local and revisioned cloud repositories;
-  validates snapshots, rejects conflicting revisions and duplicate IDs on
-  local-to-cloud merge.
-- `v2-export.js`: tournament CSV and printable fixture PDF generation.
-- `supabase-config.js` and `v2-supabase.js`: public client configuration,
-  Google OAuth, role and scorer RPCs, cloud transport and Realtime events.
-  `index.html` loads the Supabase JavaScript client from a CDN.
-- `supabase\migrations\20260120000000_initial.sql`: tables, row-level
-  security, role and access RPCs, revisioned load/save and public projection
-  infrastructure. `20260120000001_backend.sql`: normalized entity
-  synchronization, scoring, standings, projections and scorer RPCs.
-  `20261203000000_harden_app_private_exec.sql`: private-schema execution
-  privilege hardening and default privilege changes.
-- `supabase\tests\rls.test.sql` contains database and authorization tests;
-  the other SQL files in `supabase\tests` are diagnostics.
-- There are no `v2-app\model`, `v2-app\storage` or `v2-app\repository`
-  directories in this repository; those modules are root-level files.
+- `index.html`, `styles.css`, `v2-app.js`: static UI and orchestration.
+- `v2-model.js`: entities, round-robin generation, scoring, standings, ties,
+  qualification, league champion, playoffs and court conflicts.
+- `v2-storage.js`: LocalStorage schema v2, validation, legacy migration,
+  recovery preservation and JSON backups.
+- `v2-repository.js`: local repository and revisioned cloud repository.
+- `v2-export.js`: CSV and printable fixture sheets.
+- `supabase-config.js`, `v2-supabase.js`: public client configuration, Google
+  OAuth, RPC transport, roles/scorers and Realtime.
+- `supabase/migrations/`:
+  1. `20260120000000_initial.sql`
+  2. `20260120000001_backend.sql`
+  3. `20261203000000_harden_app_private_exec.sql`
+  4. `20261216000000_fix_scorer_request_review.sql` (Phase 1; staging first)
+- `supabase/tests/rls.test.sql`: 63-assertion pgTAP suite. Other SQL files in
+  that directory are diagnostics.
+- Firebase remains a parallel historical implementation under `app.js`,
+  `v2-firebase.js`, `firebase-config.js`, rules files and `functions/`.
+  Draft/proposed Firebase rules are review artifacts and must not be deployed
+  without separate review.
 
-### Historical Firebase and legacy files
+Persistence remains whole-store based. Local mode stores one JSON envelope in
+LocalStorage. Cloud mode loads/saves the complete store through revisioned
+Supabase RPCs; SQL normalises entities and reconstructs the V2 shape. There is
+no offline operation queue or field-level merge. A remote change or revision
+conflict pauses cloud editing until reload or switching storage.
 
-- **Retained, not loaded by the current V2 entry point:** `v2-firebase.js`,
-  `firebase-config.js`, Firebase database rules and `functions\` callable
-  services. `app.js` is also present but is not loaded by `index.html`.
-  Firebase unit and emulator test scripts remain in the repository.
-- `functions\v2-model.js` and `functions\v2-storage.js` are backend copies.
-  Model files matched by hash in this review; storage files did not match
-  byte-for-byte. Review relevant behavior in both copies before changing it.
-- `firebase.json` configures Functions and database rules, not static
-  hosting; `firebase.emulator.json` configures an isolated emulator stack.
-  These files do not establish an active production deployment. There is no
-  `.firebaserc`, GitHub Actions workflow, Vercel or Netlify config in the
-  checked root. Actual hosting and deployment status are unknown.
-- The draft and proposed Firebase rules are historical review artifacts, not
-  approved production rules. The draft omits the legacy data policy; the
-  proposed rules deny that path. Do not deploy either without separate review.
+## 4. Test status
 
-## 5. Completed and Verified Work
+Verified during Phase 1 preparation on 2026-12-16:
 
-- **Implemented; unit-tested in this review:** Singles and doubles entrants,
-  group setup, single/double and randomized partial round-robin fixtures,
-  scores, configurable tie-break order, standings and manual tie resolution.
-- **Implemented; unit-tested in this review:** Semifinal, quarterfinal,
-  single-elimination and top-four playoffs; seeded semifinal placement;
-  league champion checks; score and playoff invalidation behavior.
-- **Implemented; unit-tested in this review:** Court conflict detection,
-  CSV export, validated JSON backups, legacy migration and repository
-  conflict handling. Fixture PDF unit tests also passed separately.
-- **Fixed:** Kids Doubles ghost-entrant bug — individual player IDs were
-  added to group entrants in Doubles categories. The player submission
-  handler now adds individual players to groups only for Singles
-  categories; Doubles groups contain team IDs only. Regression tests
-  added for Singles and Doubles automatic/manual allocation, invalid
-  individual entrants in Doubles, and doubles team creation.
-- **Implemented; not independently verified against a live backend:** Google
-  OAuth, owner/organizer/scorer access flows, cloud saves, event subscriptions,
-  assigned scoring and public tournament projections.
-- Test coverage demonstrates selected scenarios, not every UI, deployment,
-  authorization or multi-device workflow.
+- Baseline before changes: **97/97** root Node tests passed.
+- After sub-phases A-C: **103/103** tests passed with `npm test`, including the
+  previously separate 3 fixture-PDF tests, 3 security tests and 3 new
+  storage/recovery/time tests.
+- The same 103 tests passed using the project Node **20.19.5** binary from
+  installed dependencies.
+- Playwright: **40/40 passed** (20 desktop Chromium and 20 mobile Chromium),
+  including Kids Doubles player-form, malicious-name, corrupt-data recovery and
+  legacy time-range regression tests.
+- Local Supabase pgTAP execution has not run because Docker/Supabase CLI are
+  unavailable in the Phase 1 environment. CI is prepared to run it, but CI has
+  not run on GitHub because the branch has not been pushed.
+- Firebase emulator tests were not run in Phase 1; Firebase was retained
+  unchanged except for the shared storage-copy synchronisation described
+  above.
+- Real Google OAuth, live RLS, Realtime, revocation while connected,
+  two-device synchronisation and production behaviour remain unverified.
 
-## 6. Current Persistence and Supabase Status
+## 5. Known limitations and outstanding issues
 
-- LocalStorage is the initial repository. The app attempts to load cloud data
-  automatically after a signed-in owner or organizer is authorized; users can
-  also switch repositories. Local data is retained. Local-to-cloud import
-  rejects duplicate tournament IDs rather than overwriting them.
-- Cloud load/save uses `load_tournament_store` and
-  `save_tournament_store` RPCs. The browser validates store data; saves use an
-  expected revision. A conflict or detected remote change pauses cloud edits
-  until the user reloads or switches storage.
-- Supabase SQL stores entities in relational tables and JSONB settings,
-  reconstructs the V2 store and creates allowlisted published projections.
-  The dashboard is not proof of a separately hosted anonymous public viewer.
-- Source implements Google identity checks, owner/organizer/scorer roles,
-  invitations, assigned scoring, RLS and Realtime events. The save RPC checks
-  authorization, revision and top-level input shape; it does not reproduce
-  all browser-side nested validation.
-- `supabase-config.js` has non-empty public configuration fields. Their
-  validity and the active remote project were not verified. Do not place a
-  service-role key, database password or other secret in frontend code.
-- **Not verified:** Whether migrations were applied remotely, actual RLS and
-  RPC behavior, publication privacy, authorization/revocation, concurrent
-  edits or cloud recovery. Do not infer deployment status from source files.
-  `supabase\SETUP.md` contains setup guidance, but its statement that client
-  configuration is blank is outdated for this checkout.
+Phase 1 does not resolve every audit finding. Remaining work includes:
 
-## 7. Validation and Test Status
+- Verify Supabase in an isolated staging project before applying the new
+  migration anywhere else.
+- Strengthen server-side validation/audit/versioning for the whole-store save
+  RPC; it currently checks manager authorization, revision and top-level
+  shape, but does not reproduce all browser validation.
+- Decide whether an anonymous shareable public-results viewer is required.
+  SQL generates a published projection, but the frontend does not consume it.
+- Decide completed/archived public visibility and privacy expectations for
+  participant names, including children.
+- Verify organiser scope, invitation claiming, revocation, concurrent edits,
+  Realtime reconnect and offline behaviour with real staging accounts/devices.
+- Establish production deployment, security headers/CSP, cache policy,
+  monitoring, external backups, restore rehearsal and rollback procedures.
+- Decide Firebase disposition: supported rollback, archive or removal.
+- Address scheduling, walkover/retirement/draw, bulk import, delete/duplicate,
+  audit/undo, accessibility and other product gaps only if approved.
+- Supabase Free limits and pausing/backup behaviour must be rechecked before
+  relying on them.
 
-Results from this review on 2026-12-09, using Node 26.12.1:
+## 6. Single League - Fixed Matches
 
-- **Passed:** `npm.cmd test` - 94 tests (88 pre-existing + 6 regression tests
-  for the Kids Doubles bug fix).
-- **Passed:** `node --test tests/v2-fixture-pdf.test.js` - 3 tests. This
-  suite is not included in the root `test` script.
-- **Failed to start:** `npm.cmd run test:e2e` - Playwright is not installed.
-  The repository contains `playwright.config.js` and `playwright.config.mjs`;
-  the JS configuration targets Chromium and `http://127.0.0.1:8000`.
-- **Not run:** `npm.cmd run test:emulators`, Supabase SQL/RLS tests, real
-  authentication, production tests and E2E browser workflows. The emulator
-  script is retained for the historical Firebase stack.
-- Earlier project-state handover reported 58 unit tests, 13 emulator tests
-  and 4 security checks; those historical results were not independently
-  reverified here and do not establish current deployment security.
+**Pending design and approval; not implemented.**
 
-## 8. Known Limitations and Outstanding Issues
+Open decisions:
 
-- Install or select the project-supported Node 20 and required dependencies
-  before establishing a supported-runtime baseline. Playwright and its
-  Chromium browser are needed for E2E; Supabase CLI and an isolated local
-  stack are needed for local database tests.
-- Local application startup was not retested in this review. A previous PC2
-  check served it successfully; cloud connectivity was not verified.
-- The project has two Playwright configuration files. Their effective
-  selection and full E2E behavior remain unverified on this PC.
-- Verify public projection privacy, scorer access, real Google sessions,
-  revocation, conflict handling and two-device/offline behavior in an
-  approved isolated environment before any production use.
-- Browser and backend validation and standings logic are duplicated; changes
-  must not silently diverge. Older clients and backups need compatibility
-  review when data semantics change.
+1. Support Singles and Doubles?
+2. Reject zero matches per entrant and require at least one?
+3. Require manual resolution of exact qualification/seeding ties?
+4. Reuse group-shaped internal storage while presenting one league table?
 
-## 9. Planned Work - Single League Fixed-Match Format
+No Phase 1 change implements this format or changes existing scoring or
+standings.
 
-**Pending design and approval; not implemented as a distinct format.**
+## 7. Development rules
 
-- One common league table; configurable equal numbers of distinct opponents;
-  no self-pairings or repeated pairings; randomized draw with no entrant
-  playing twice in a round.
-- Validate `N` entrants and `M` matches each: `N * M / 2` must be integral,
-  `M < N`, and generation must produce a valid schedule.
-- Qualify the top two directly for a final, or the top four for semifinals
-  and a final. Intended ranking: match wins, point difference, points scored.
-  Ties affecting qualification or seeding may need manual resolution.
-- Existing `generatePartialRoundRobin` may be reusable; existing semifinal
-  bracket generation seeds 1 vs 4 and 2 vs 3. Existing standings use five
-  configurable criteria, not the proposed fixed three.
-- UI, dashboard, scorer, public projection and export paths currently assume
-  groups. Supabase SQL/RPC logic may require changes for ranking and
-  public/scorer consistency. Preserve existing scoring and saved tournaments.
+- Work on a dedicated branch, never directly on `main`.
+- Preserve existing functionality, saved tournaments, backups and backward
+  compatibility.
+- Do not rewrite the application or introduce a new framework without approval.
+- Do not modify production Supabase, hosting or configuration without separate
+  approval.
+- Do not delete Firebase until its future is explicitly decided.
+- Do not weaken RLS, authorization, validation or security.
+- Do not silently change tournament scoring or standings.
+- Keep changes small, logically separated and reviewable.
+- Run relevant tests after every change.
+- Maintain this file with completed work, test results, outstanding issues and
+  next steps.
+- After Phase 1, stop and request approval before Phase 2 or new features.
 
-## 10. Decisions Awaiting Approval
+## 8. Next step
 
-The following are recommendations, not approved decisions:
-
-1. Support singles and doubles.
-2. Reject zero matches per entrant; require at least one.
-3. Require manual resolution of exact ties affecting qualification or seeding.
-4. Initially reuse the existing group-shaped internal storage while presenting
-   one league table without traditional groups to users.
-
-## 11. Development Rules and Constraints
-
-- Preserve existing formats and workflows, saved tournaments and backups.
-- Work incrementally; avoid unrelated refactoring. Keep duplicated browser
-  and backend validation and business logic consistent.
-- Present any Supabase SQL migration for manual review and approval before
-  changing a database. Never perform unapproved production changes.
-- Avoid unnecessary paid services; retain the free-tier cost goal.
-- Validate changes with relevant automated and regression tests. Do not commit
-  or push without explicit approval.
-
-## 12. Next Recommended Step
-
-The Kids Doubles ghost-entrant bug is fixed and verified (94 tests passing).
-Review and approve the pending Single League - Fixed Matches format decisions
-and implementation scope. Then establish a Node 20 test baseline and implement
-incrementally. Review any required SQL separately before applying it to any
-database.
+Complete Phase 1 verification, review the branch diff, and obtain approval
+before merging, pushing for CI, applying the SQL migration to staging, or
+starting Phase 2.

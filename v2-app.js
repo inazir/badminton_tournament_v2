@@ -1,6 +1,7 @@
 let v2Store = TournamentModel.createStore();
 let lastPersistedStore = null;
 let storageReady = false;
+let localRecoveryMode = false;
 let applicationReady = false;
 let savingInProgress = false;
 let selectedTournamentId = null;
@@ -69,6 +70,7 @@ async function loadCloudForUser(user, version = organizerAuthVersion) {
     v2Store = store;
     lastPersistedStore = cloneStore(store);
     storageReady = true;
+    localRecoveryMode = false;
     selectedTournamentId = null;
     selectedCategoryId = null;
     unsubscribeCloud = repository.subscribe((snapshot) => {
@@ -186,11 +188,19 @@ async function loadApplicationState() {
     v2Store = await v2Repository.load();
     lastPersistedStore = cloneStore(v2Store);
     storageReady = true;
+    localRecoveryMode = false;
+    document.getElementById("export-backup").textContent = "Export JSON backup";
     updateStorageStatus("Local tournament data loaded");
   } catch (error) {
     v2Store = TournamentModel.createStore();
     storageReady = false;
-    updateStorageStatus(`${error.message} Saving is paused to protect existing data.`, true);
+    localRecoveryMode = v2Repository === localRepository;
+    document.getElementById("export-backup").textContent = localRecoveryMode
+      ? "Export preserved recovery data"
+      : "Export JSON backup";
+    updateStorageStatus(localRecoveryMode
+      ? `${error.message} Export the preserved recovery copy or import a validated JSON backup to recover. Other saving is paused.`
+      : `${error.message} Saving is paused to protect existing data.`, true);
   } finally {
     applicationReady = true;
     renderApplication();
@@ -229,13 +239,17 @@ async function persistStore(store, successMessage, restoreOnFailure) {
 }
 
 async function persistImportedBackup(text) {
-  if (!storageReady || savingInProgress) return false;
+  const recoveringLocalData = localRecoveryMode && v2Repository === localRepository;
+  if ((!storageReady && !recoveringLocalData) || savingInProgress) return false;
   savingInProgress = true;
   const repository = v2Repository;
   updateStorageStatus(repository === localRepository ? "Importing local backup…" : "Importing cloud backup…");
   try {
     const importedStore = await repository.importBackup(text);
     if (repository !== v2Repository) return false;
+    storageReady = true;
+    localRecoveryMode = false;
+    document.getElementById("export-backup").textContent = "Export JSON backup";
     v2Store = importedStore;
     lastPersistedStore = cloneStore(importedStore);
     updateStorageStatus(`Backup imported to ${repository === localRepository ? "this device" : "cloud"} at ${new Date().toLocaleTimeString()}`);
@@ -259,9 +273,14 @@ function saveV2State() {
 }
 
 function guardApplicationActions(event) {
+  if (event.type === "click" && event.target.closest("a[download]")) return;
   if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
       && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #export-backup")) return;
+  if (event.type === "click" && applicationReady && !savingInProgress && localRecoveryMode
+      && event.target.closest("#import-backup-file, #import-backup")) return;
+  if (event.type === "change" && applicationReady && localRecoveryMode
+      && event.target.closest("#import-backup-file")) return;
   if (applicationReady && storageReady && !savingInProgress && !backupImportInProgress) return;
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -423,9 +442,30 @@ function formatDateRange(tournament) {
 }
 
 function escapeHtml(value) {
-  const element = document.createElement("div");
-  element.textContent = String(value);
-  return element.innerHTML;
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isValidMatchTime(value) {
+  if (!value) return true;
+  const match = value.match(/^(\d{1,2}):(\d{2})(?:\s*(?:-|–|—)\s*(\d{1,2}):(\d{2}))?$/);
+  if (!match) return false;
+  const start = Number(match[1]) * 60 + Number(match[2]);
+  const end = match[3] === undefined ? start : Number(match[3]) * 60 + Number(match[4]);
+  return Number(match[1]) <= 23 && Number(match[2]) <= 59
+    && (match[3] === undefined || (Number(match[3]) <= 23 && Number(match[4]) <= 59 && end >= start));
+}
+
+function renderMatchTimeField(match) {
+  const time = match.time || "";
+  const isRange = /\d{1,2}:\d{2}\s*(?:-|–|—)\s*\d{1,2}:\d{2}/.test(time);
+  return isRange
+    ? `<label>Time range<input type="text" data-field="time" value="${escapeHtml(time)}" placeholder="10:00-10:20" inputmode="numeric" autocomplete="off"></label>`
+    : `<label>Time<input type="time" data-field="time" value="${escapeHtml(time)}"></label>`;
 }
 
 function renderCourtOptions(tournament, selectedCourtId = "") {
@@ -1137,7 +1177,7 @@ function renderFixtures() {
             <div class="match-editor" data-match-id="${escapeHtml(match.id)}">
               <h4>Match ${index + 1}: ${escapeHtml(entrantNames[match.t1] || "Unknown participant")} vs ${escapeHtml(entrantNames[match.t2] || "Unknown participant")}</h4>
               <div class="match-fields">
-                <label>Time<input type="time" data-field="time" value="${escapeHtml(match.time || "")}"></label>
+                ${renderMatchTimeField(match)}
                 <label>Court<select data-field="court">${courtOptions(match.courtId)}</select></label>
               </div>
               ${courtConflictIds.has(match.id) ? `<p class="form-error">Court scheduling conflict: another match uses this court at an overlapping time.</p>` : ""}
@@ -1213,6 +1253,10 @@ document.getElementById("fixture-list").addEventListener("click", (event) => {
     return;
   }
 
+  if (!isValidMatchTime(value("time"))) {
+    errorElement.textContent = "Enter a valid time or time range, for example 10:00 or 10:00-10:20.";
+    return;
+  }
   const scoreChanged = JSON.stringify(match.games || []) !== JSON.stringify(scoreResult.games);
   if (scoreChanged && Object.keys(category.playoffs || {}).length
       && !window.confirm("Changing a group-stage result will clear the current playoff bracket and its results. Continue?")) {
@@ -1619,7 +1663,7 @@ function renderPlayoffs() {
             <p class="fixture-match"><span>${escapeHtml(firstName)}</span><strong>vs</strong><span>${escapeHtml(secondName)}</span></p>
             ${isReady ? `
               <div class="match-fields">
-                <label>Time<input type="time" data-field="time" value="${escapeHtml(match.time || "")}"></label>
+                ${renderMatchTimeField(match)}
                 <label>Court<select data-field="court">${renderCourtOptions(tournament, match.courtId)}</select></label>
               </div>
               ${courtConflictIds.has(match.id) ? `<p class="form-error">Court scheduling conflict: another match uses this court at an overlapping time.</p>` : ""}
@@ -1685,8 +1729,10 @@ function downloadTextFile(fileName, text, mimeType) {
   link.hidden = true;
   document.body.appendChild(link);
   link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  window.setTimeout(() => {
+    link.remove();
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 function printFixturePdf(tournament, categoryId = null) {
@@ -1708,6 +1754,16 @@ document.getElementById("export-backup").addEventListener("click", async () => {
   const errorElement = document.getElementById("backup-error");
   errorElement.textContent = "";
   try {
+    if (localRecoveryMode && v2Repository === localRepository) {
+      const recoveryData = TournamentStorage.getRecoveryData();
+      if (recoveryData === null) throw new Error("No preserved recovery copy is available.");
+      downloadTextFile(
+        "badminton-tournament-manager-recovery-data.txt",
+        recoveryData,
+        "text/plain;charset=utf-8"
+      );
+      return;
+    }
     const contents = v2Repository !== localRepository && !storageReady
       ? TournamentStorage.exportBackup(v2Store)
       : await v2Repository.exportBackup();
@@ -1740,9 +1796,11 @@ document.getElementById("import-backup").addEventListener("click", async () => {
   try {
     const backupText = await file.text();
     TournamentStorage.parseBackup(backupText);
-    if (!window.confirm(v2Repository === localRepository
-      ? "This will replace every tournament currently saved on this device. Continue?"
-      : "This will replace every tournament in cloud storage. Continue?")) {
+    if (!window.confirm(localRecoveryMode && v2Repository === localRepository
+      ? "The validated backup will replace the unreadable local data. The preserved recovery copy will be kept. Continue?"
+      : v2Repository === localRepository
+        ? "This will replace every tournament currently saved on this device. Continue?"
+        : "This will replace every tournament in cloud storage. Continue?")) {
       return;
     }
     const imported = await persistImportedBackup(backupText);
@@ -2058,6 +2116,10 @@ document.getElementById("playoff-list").addEventListener("click", (event) => {
     return;
   }
 
+  if (!isValidMatchTime(value("time"))) {
+    errorElement.textContent = "Enter a valid time or time range, for example 10:00 or 10:00-10:20.";
+    return;
+  }
   const scoreChanged = JSON.stringify(match.games || []) !== JSON.stringify(scoreResult.games);
   if (scoreChanged) {
     const dependents = TournamentModel.getPlayoffDependents(playoffs, match.id);

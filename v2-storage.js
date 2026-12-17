@@ -1,5 +1,7 @@
 const TournamentStorage = ((TournamentModel) => {
   const storageKey = "badmintonTournamentManagerV2";
+  const recoveryKey = `${storageKey}:recovery`;
+  const preMigrationBackupKey = `${storageKey}:pre-migration-backup`;
   const schemaVersion = 2;
   const applicationVersion = "2";
   const backupFormat = "badminton-tournament-manager-v2";
@@ -442,15 +444,13 @@ const TournamentStorage = ((TournamentModel) => {
     if (!isRecord(matches)) return;
     Object.entries(matches).forEach(([id, match]) => {
       if (!isRecord(match)) return;
-      if (!Array.isArray(match.games)) {
-        const hasLegacyScore = match.s1 !== "" && match.s1 != null
-          && match.s2 !== "" && match.s2 != null;
-        if (!Array.isArray(match.games) || (match.games.length === 0 && hasLegacyScore)) {
-          match.games = hasLegacyScore
-            ? [{ s1: String(match.s1), s2: String(match.s2) }]
-            : [];
-          if (hasLegacyScore) match.legacySingleGame = true;
-        }
+      const hasLegacyScore = match.s1 !== "" && match.s1 != null
+        && match.s2 !== "" && match.s2 != null;
+      if (!Array.isArray(match.games) || (match.games.length === 0 && hasLegacyScore)) {
+        match.games = hasLegacyScore
+          ? [{ s1: String(match.s1), s2: String(match.s2) }]
+          : [];
+        if (hasLegacyScore) match.legacySingleGame = true;
       }
       if (match.groupId) {
         match.id = match.id || id;
@@ -522,6 +522,50 @@ const TournamentStorage = ((TournamentModel) => {
     return storage || window.localStorage;
   }
 
+  function preserveRawValue(target, key, raw, reason) {
+    const existing = target.getItem(key);
+    if (existing) {
+      try {
+        if (JSON.parse(existing).raw === raw) return;
+      } catch {
+        // Replace an unreadable preservation record with the current raw value.
+      }
+    }
+    target.setItem(key, JSON.stringify({
+      preservedAt: new Date().toISOString(),
+      reason,
+      raw
+    }));
+  }
+
+  function preserveRecoveryValue(target, raw, reason) {
+    try {
+      preserveRawValue(target, recoveryKey, raw, reason);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function getPreservedRawValue(storage, key) {
+    const preserved = getStorage(storage).getItem(key);
+    if (preserved === null) return null;
+    try {
+      const parsed = JSON.parse(preserved);
+      return typeof parsed.raw === "string" ? parsed.raw : preserved;
+    } catch {
+      return preserved;
+    }
+  }
+
+  function getRecoveryData(storage) {
+    return getPreservedRawValue(storage, recoveryKey);
+  }
+
+  function getPreMigrationBackup(storage) {
+    return getPreservedRawValue(storage, preMigrationBackupKey);
+  }
+
   function load(storage) {
     const target = getStorage(storage);
     const raw = target.getItem(storageKey);
@@ -531,23 +575,31 @@ const TournamentStorage = ((TournamentModel) => {
     try {
       envelope = JSON.parse(raw);
     } catch (error) {
-      throw new Error("Saved V2 data is not valid JSON; stored data was left untouched.");
+      preserveRecoveryValue(target, raw, "invalid-json");
+      throw new Error("Saved V2 data is not valid JSON; the original data was preserved for recovery and left untouched.");
     }
     if (!isRecord(envelope)) {
-      throw new Error("Saved V2 data uses an unsupported schema version; stored data was left untouched.");
+      preserveRecoveryValue(target, raw, "unsupported-schema");
+      throw new Error("Saved V2 data uses an unsupported schema version; the original data was preserved for recovery and left untouched.");
     }
-    if (envelope.schemaVersion === 1) {
-      const migrated = migrateV1ToV2(envelope.data);
-      normalizeCourtAssignments(migrated);
-      validateStore(migrated);
-      save(migrated, target);
-      return migrated;
+    try {
+      if (envelope.schemaVersion === 1) {
+        const migrated = migrateV1ToV2(envelope.data);
+        normalizeCourtAssignments(migrated);
+        validateStore(migrated);
+        preserveRawValue(target, preMigrationBackupKey, raw, "schema-v1-migration");
+        save(migrated, target);
+        return migrated;
+      }
+      if (envelope.schemaVersion !== schemaVersion) {
+        throw new Error("Saved V2 data uses an unsupported schema version; the original data was preserved for recovery and left untouched.");
+      }
+      normalizeCourtAssignments(envelope.data);
+      return validateStore(envelope.data);
+    } catch (error) {
+      preserveRecoveryValue(target, raw, "load-failed");
+      throw error;
     }
-    if (envelope.schemaVersion !== schemaVersion) {
-      throw new Error("Saved V2 data uses an unsupported schema version; stored data was left untouched.");
-    }
-    normalizeCourtAssignments(envelope.data);
-    return validateStore(envelope.data);
   }
 
   function save(store, storage) {
@@ -600,6 +652,10 @@ const TournamentStorage = ((TournamentModel) => {
 
   return {
     storageKey,
+    recoveryKey,
+    preMigrationBackupKey,
+    getRecoveryData,
+    getPreMigrationBackup,
     schemaVersion,
     applicationVersion,
     backupFormat,

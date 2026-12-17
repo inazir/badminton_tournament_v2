@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(63);
 
 create function app_private.permission_default_probe()
 returns boolean
@@ -75,6 +75,8 @@ values
   ('00000000-0000-0000-0000-000000000003', 'authenticated', 'authenticated', 'scorer@example.com', '', now(),
     '{"provider":"google","providers":["google"]}', '{}', now(), now()),
   ('00000000-0000-0000-0000-000000000004', 'authenticated', 'authenticated', 'visitor@example.com', '', now(),
+    '{"provider":"google","providers":["google"]}', '{}', now(), now()),
+  ('00000000-0000-0000-0000-000000000005', 'authenticated', 'authenticated', 'rejected@example.com', '', now(),
     '{"provider":"google","providers":["google"]}', '{}', now(), now());
 
 insert into auth.identities (user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
@@ -299,8 +301,60 @@ select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
 select is((public.claim_scorer_invitation()->>'claimed')::boolean, false,
   'old invitation cannot grant access after its tournament is recreated');
-
+select lives_ok(
+  $$select public.request_scorer_access()$$,
+  'visitor can request scorer access'
+);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select throws_ok(
+  $$select public.review_scorer_request(
+    'approved', '00000000-0000-0000-0000-000000000004', array['public-open'])$$,
+  '22023', null, 'scorer request review rejects status values as actions'
+);
+select lives_ok(
+  $$select public.review_scorer_request(
+    'approve', '00000000-0000-0000-0000-000000000004',
+    array['public-open', 'public-open'])$$,
+  'manager can approve a scorer request with duplicate tournament IDs'
+);
 reset role;
+select is((select status from app_private.scorer_requests
+  where user_id = '00000000-0000-0000-0000-000000000004'),
+  'approved', 'approved scorer request stores the approved status');
+select is((select count(*) from app_private.scorer_assignments
+  where user_id = '00000000-0000-0000-0000-000000000004'
+    and tournament_id = 'public-open'),
+  1::bigint, 'approved scorer request creates one assignment per tournament');
+select is((select role from app_private.user_roles
+  where user_id = '00000000-0000-0000-0000-000000000004'),
+  'scorer', 'approved scorer request grants the scorer role');
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000005', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000005","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.request_scorer_access()$$,
+  'second visitor can request scorer access'
+);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.review_scorer_request(
+    'reject', '00000000-0000-0000-0000-000000000005', array[]::text[])$$,
+  'manager can reject a scorer request'
+);
+reset role;
+select is((select status from app_private.scorer_requests
+  where user_id = '00000000-0000-0000-0000-000000000005'),
+  'rejected', 'rejected scorer request stores the rejected status');
+select is((select count(*) from app_private.user_roles
+  where user_id = '00000000-0000-0000-0000-000000000005'),
+  0::bigint, 'rejected scorer request grants no role');
+
 select is(
   app_private.league_champion_id(
     '{"name":"Singles","type":"singles","participants":{
