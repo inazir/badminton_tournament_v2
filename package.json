@@ -2,7 +2,8 @@
   "name": "badminton-tournament-v2-emulator-tests",
   "private": true,
   "scripts": {
-    "test": "node --test tests/organizer-service.test.js tests/scorer-service.test.js tests/tournament-service.test.js tests/v2-model.test.js tests/v2-storage.test.js tests/v2-supabase.test.js",
+    "start": "python3 -m http.server 8000 --bind 127.0.0.1",
+    "test": "node --test tests/organizer-service.test.js tests/scorer-service.test.js tests/tournament-service.test.js tests/v2-model.test.js tests/v2-storage.test.js tests/v2-supabase.test.js tests/v2-fixture-pdf.test.js tests/v2-security.test.js tests/v2-fixed-league.test.js",
     "test:emulators": "firebase emulators:exec --config firebase.emulator.json --project demo-badminton-v2 --only auth,database,functions \"node --test emulator-tests/authorization.test.js\"",
     "test:e2e": "playwright test"
   },
@@ -12,5 +13,8 @@
     "firebase": "11.10.0",
     "firebase-tools": "13.35.1",
     "node": "20.19.5"
+  },
+  "engines": {
+    "node": "20.x"
   }
 }
