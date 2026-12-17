@@ -1534,7 +1534,7 @@ document.getElementById("fixture-list").addEventListener("click", (event) => { t
   const scoreChanged = JSON.stringify(match.games || []) !== JSON.stringify(scoreResult.games)
     || match.status !== status || match.resultType !== resultType
     || Boolean(match.officialScore) !== Boolean(officialScore);
-  if (scoreChanged && Object.keys(category.playoffs || {}).length
+  if (scoreChanged && Object.keys(category.playoffs?.matches || {}).length
       && !window.confirm("Changing a league-stage result will clear the current playoff bracket and its results. Continue?")) {
     return;
   }
