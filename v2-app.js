@@ -1754,7 +1754,7 @@ function renderStandings() {
     return;
   }
 
-  context.textContent = `${tournament.name} / ${category.name} · matches ${Object.values(category.matches||{}).length} completed ${Object.values(category.matches||{}).filter(m=>m.status==="completed").length} scoring ${category.scoring.gamesPerMatch}`;
+  context.textContent = `${tournament.name} / ${category.name}`;
   form.hidden = false;
   document.getElementById("game-points-to-win").value = category.scoring.gamePointsToWin;
   document.getElementById("games-per-match").value = category.scoring.gamesPerMatch;
