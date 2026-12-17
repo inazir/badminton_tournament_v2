@@ -587,3 +587,61 @@ test("legacy backup migration preserves existing scoring settings and match resu
   assert.equal(migratedCategory.matches["match-a"].games[0].s1, "15");
   assert.equal(migrated.tournaments["tournament-a"].startDate, "");
 });
+
+test("corrupt local data is preserved and can be recovered from a validated backup", async () => {
+  const corruptRaw = '{"schemaVersion":2,"data":';
+  const memoryStorage = createMemoryStorage(corruptRaw);
+  const repository = repositoryApi.createLocalStorageRepository(memoryStorage);
+
+  await assert.rejects(repository.load(), /preserved for recovery/);
+  assert.equal(memoryStorage.value, corruptRaw, "original corrupt value remains untouched");
+  assert.equal(storage.getRecoveryData(memoryStorage), corruptRaw);
+
+  const recoveredStore = createValidStore();
+  const imported = await repository.importBackup(storage.exportBackup(recoveredStore));
+  assert.deepEqual(clone(imported), clone(recoveredStore));
+  assert.deepEqual(clone(await repository.load()), clone(recoveredStore));
+  assert.equal(storage.getRecoveryData(memoryStorage), corruptRaw,
+    "recovery copy remains available after importing a replacement backup");
+});
+
+test("schema-v1 local migration preserves original data and empty-games legacy scores", async () => {
+  const legacyStore = createValidStore();
+  const category = legacyStore.tournaments["tournament-a"].categories["category-a"];
+  category.matches["match-a"].games = [];
+  category.matches["match-a"].s1 = 21;
+  category.matches["match-a"].s2 = 19;
+  category.matches["match-a"].time = "10:00-10:20";
+  const raw = JSON.stringify({ schemaVersion: 1, data: legacyStore });
+  const memoryStorage = createMemoryStorage(raw);
+  const repository = repositoryApi.createLocalStorageRepository(memoryStorage);
+
+  const migrated = await repository.load();
+  const migratedMatch = migrated.tournaments["tournament-a"]
+    .categories["category-a"].matches["match-a"];
+  assert.deepEqual(clone(migratedMatch.games), [{ s1: "21", s2: "19" }]);
+  assert.equal(migratedMatch.legacySingleGame, true);
+  assert.equal(migratedMatch.time, "10:00-10:20");
+  assert.equal(storage.getPreMigrationBackup(memoryStorage), raw);
+  assert.equal(JSON.parse(memoryStorage.value).schemaVersion, storage.schemaVersion);
+});
+
+test("legacy match time ranges render as editable text and validate safely", () => {
+  const source = fs.readFileSync(path.join(root, "v2-app.js"), "utf8");
+  const helpers = source.match(/function isValidMatchTime\(value\) \{[\s\S]*?\n\}\n\nfunction renderMatchTimeField\(match\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(helpers, "match time helpers must remain defined");
+  const context = vm.createContext({ escapeHtml: (value) => String(value) });
+  vm.runInContext(helpers, context);
+
+  assert.match(
+    vm.runInContext('renderMatchTimeField({ time: "10:00-10:20" })', context),
+    /type="text"[^>]*value="10:00-10:20"/
+  );
+  assert.match(
+    vm.runInContext('renderMatchTimeField({ time: "10:00" })', context),
+    /type="time"[^>]*value="10:00"/
+  );
+  assert.equal(vm.runInContext('isValidMatchTime("10:00-10:20")', context), true);
+  assert.equal(vm.runInContext('isValidMatchTime("10:20-10:00")', context), false);
+  assert.equal(vm.runInContext('isValidMatchTime("25:00")', context), false);
+});

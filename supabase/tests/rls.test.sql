@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(81);
 
 create function app_private.permission_default_probe()
 returns boolean
@@ -75,6 +75,8 @@ values
   ('00000000-0000-0000-0000-000000000003', 'authenticated', 'authenticated', 'scorer@example.com', '', now(),
     '{"provider":"google","providers":["google"]}', '{}', now(), now()),
   ('00000000-0000-0000-0000-000000000004', 'authenticated', 'authenticated', 'visitor@example.com', '', now(),
+    '{"provider":"google","providers":["google"]}', '{}', now(), now()),
+  ('00000000-0000-0000-0000-000000000005', 'authenticated', 'authenticated', 'rejected@example.com', '', now(),
     '{"provider":"google","providers":["google"]}', '{}', now(), now());
 
 insert into auth.identities (user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
@@ -299,8 +301,60 @@ select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
 select is((public.claim_scorer_invitation()->>'claimed')::boolean, false,
   'old invitation cannot grant access after its tournament is recreated');
-
+select lives_ok(
+  $$select public.request_scorer_access()$$,
+  'visitor can request scorer access'
+);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select throws_ok(
+  $$select public.review_scorer_request(
+    'approved', '00000000-0000-0000-0000-000000000004', array['public-open'])$$,
+  '22023', null, 'scorer request review rejects status values as actions'
+);
+select lives_ok(
+  $$select public.review_scorer_request(
+    'approve', '00000000-0000-0000-0000-000000000004',
+    array['public-open', 'public-open'])$$,
+  'manager can approve a scorer request with duplicate tournament IDs'
+);
 reset role;
+select is((select status from app_private.scorer_requests
+  where user_id = '00000000-0000-0000-0000-000000000004'),
+  'approved', 'approved scorer request stores the approved status');
+select is((select count(*) from app_private.scorer_assignments
+  where user_id = '00000000-0000-0000-0000-000000000004'
+    and tournament_id = 'public-open'),
+  1::bigint, 'approved scorer request creates one assignment per tournament');
+select is((select role from app_private.user_roles
+  where user_id = '00000000-0000-0000-0000-000000000004'),
+  'scorer', 'approved scorer request grants the scorer role');
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000005', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000005","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.request_scorer_access()$$,
+  'second visitor can request scorer access'
+);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.review_scorer_request(
+    'reject', '00000000-0000-0000-0000-000000000005', array[]::text[])$$,
+  'manager can reject a scorer request'
+);
+reset role;
+select is((select status from app_private.scorer_requests
+  where user_id = '00000000-0000-0000-0000-000000000005'),
+  'rejected', 'rejected scorer request stores the rejected status');
+select is((select count(*) from app_private.user_roles
+  where user_id = '00000000-0000-0000-0000-000000000005'),
+  0::bigint, 'rejected scorer request grants no role');
+
 select is(
   app_private.league_champion_id(
     '{"name":"Singles","type":"singles","participants":{
@@ -409,6 +463,125 @@ select is((
     #>>'{categories,0,groups,0,standings,0,name}'
   from current_category
 ), 'Player A', 'stale tie resolution is ignored after match changes');
+
+create temp table fixed_league_fixture(category jsonb, store jsonb);
+insert into fixed_league_fixture values (
+  '{"id":"cat","name":"Fixed","type":"singles","format":"single-league-fixed-matches",
+    "participants":{"a":{"id":"a","name":"A"},"b":{"id":"b","name":"B"},"c":{"id":"c","name":"C"},"d":{"id":"d","name":"D"}},
+    "teams":{},"groups":{},"groupConfig":{"groupCount":0,"allocationMethod":"manual","approved":false},
+    "fixedLeague":{"matchesPerEntrant":2,"entrantIds":["a","b","c","d"],
+      "targetDegrees":{"a":2,"b":2,"c":2,"d":2},"adjustment":null,"generation":{"seed":1,"fixtureCount":4,"rounds":2,"repeatCount":0,
+      "byeCounts":{"a":0,"b":0,"c":0,"d":0},"completedEntrantByes":0,
+      "repeatLowerBound":0,"roundLowerBound":2,"minimumRematchesProven":true,
+      "minimumRoundsProven":true,"searchNodesUsed":1,"searchBudget":200000,
+      "budgetExhausted":false},
+      "cancelledResolutionConfirmed":false},
+    "fixtures":{"type":"single-league-fixed-matches","rounds":2,"byes":[]},
+    "scoring":{"gamePointsToWin":21,"gamesPerMatch":1,"winningMargin":0,"maxPoints":null,
+      "winPoints":2,"drawPoints":1,"lossPoints":0,"policyVersion":2,
+      "tieBreakers":["matchPoints","pointDifference","headToHead","pointsScored","matchWins"]},
+    "qualification":{"qualifyingPositions":2},"playoffFormat":"none","playoffs":{},
+    "champion":null,"tieResolutions":{},
+    "matches":{
+      "m1":{"id":"m1","groupId":"league","leg":1,"round":1,"t1":"a","t2":"b","games":[{"s1":"21","s2":"10"}],"status":"completed","resultType":"win","officialScore":true,"time":"","court":""},
+      "m2":{"id":"m2","groupId":"league","leg":1,"round":1,"t1":"c","t2":"d","games":[],"status":"completed","resultType":"draw","officialScore":false,"time":"","court":""},
+      "m3":{"id":"m3","groupId":"league","leg":1,"round":2,"t1":"a","t2":"c","games":[{"s1":"20","s2":"0"}],"status":"suspended","resultType":"no-result","officialScore":false,"time":"","court":""},
+      "m4":{"id":"m4","groupId":"league","leg":1,"round":2,"t1":"b","t2":"d","games":[{"s1":"21","s2":"0"}],"status":"cancelled","resultType":"no-result","officialScore":false,"time":"","court":""}}}'::jsonb,
+  null
+);
+update fixed_league_fixture set store = jsonb_build_object('tournaments',
+  jsonb_build_object('t1', jsonb_build_object('id','t1','name','T','status','published',
+    'startDate','','endDate','','description','','courts','{}'::jsonb,
+    'categories',jsonb_build_object('cat',category))));
+select lives_ok(
+  $$select app_private.validate_fixed_match_store(store) from fixed_league_fixture$$,
+  'fixed-match store passes server validation');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(store,'{tournaments,t1,categories,cat,fixedLeague,matchesPerEntrant}','3'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects unfair target degrees');
+select is((select app_private.group_standings(category,null)->0->>'id' from fixed_league_fixture),
+  'a', 'fixed-match standings rank the winner first');
+select is((select (app_private.group_standings(category,null)->1->>'matchPoints')::integer
+  from fixed_league_fixture), 1, 'administrative draw awards one point');
+select is((select (entry->>'played')::integer
+  from fixed_league_fixture,
+    jsonb_array_elements(app_private.group_standings(category,null)) entry
+  where entry->>'id'='d'), 1, 'cancelled match is not counted as played');
+select is((select app_private.safe_public_projection(store->'tournaments'->'t1')
+    #>>'{categories,0,format}' from fixed_league_fixture),
+  'single-league-fixed-matches', 'public projection exposes fixed format');
+select is((select app_private.safe_public_projection(store->'tournaments'->'t1')
+    #>>'{categories,0,standings,0,name}' from fixed_league_fixture),
+  'A', 'public projection includes overall fixed standings');
+select ok((select exists (
+    select 1 from fixed_league_fixture,
+      jsonb_array_elements(app_private.safe_public_projection(store->'tournaments'->'t1')
+        #>'{categories,0,matches}') match
+    where match->>'status'='suspended' and match->'games'='[]'::jsonb)),
+  'public projection suppresses suspended partial scores');
+select ok(not (select app_private.safe_public_projection(store->'tournaments'->'t1')
+    #>'{categories,0}' ? 'fixedLeague' from fixed_league_fixture),
+  'public projection does not expose private fixed-league settings');
+select is((select app_private.league_champion_id(category) from fixed_league_fixture),
+  null, 'suspended fixed match blocks league champion');
+select is((select app_private.league_champion_id(
+    jsonb_set(jsonb_set(category,'{matches,m3,status}','"completed"'::jsonb),
+      '{fixedLeague,cancelledResolutionConfirmed}','true'::jsonb)
+    || jsonb_build_object('matches',
+      (category->'matches') || jsonb_build_object('m3',
+        (category->'matches'->'m3') || '{"status":"completed","resultType":"win","officialScore":true,"games":[{"s1":"21","s2":"5"}]}'::jsonb)))
+  from fixed_league_fixture), 'a',
+  'completed fixed league with confirmed cancellation returns champion');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(store,'{tournaments,t1,categories,cat,matches,m1,status}','"paused"'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects invalid match status');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(store,'{tournaments,t1,categories,cat,scoring,policyVersion}','3'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects unsupported scoring policy version');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(store,'{tournaments,t1,categories,cat,matches,m1,officialScore}','"yes"'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects non-boolean officialScore');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(store,'{tournaments,t1,categories,cat,matches,m2,games}',
+        '[{"s1":"21","s2":"21"}]'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects unmarked retained score on administrative draw');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(store,'{tournaments,t1,categories,cat,fixedLeague,generation}',
+        '{"seed":1}'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects incomplete generation metadata');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(store,'{tournaments,t1,categories,cat,fixtures,byes}',
+        '[{"round":1,"entrantId":"a"}]'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects invalid fixture bye metadata');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(store,
+        '{tournaments,t1,categories,cat,participants,e}',
+          '{"id":"e","name":"E"}'::jsonb),
+        '{tournaments,t1,categories,cat,fixedLeague,matchesPerEntrant}','3'::jsonb),
+        '{tournaments,t1,categories,cat,fixedLeague,entrantIds}',
+          '["a","b","c","d","e"]'::jsonb),
+        '{tournaments,t1,categories,cat,fixedLeague,targetDegrees}',
+          '{"a":3,"b":3,"c":3,"d":3,"e":3}'::jsonb),
+        '{tournaments,t1,categories,cat,fixedLeague,adjustment}',
+          '{"mode":"one-fewer","entrantId":"e","confirmed":true}'::jsonb),
+        '{tournaments,t1,categories,cat,matches}','{}'::jsonb))
+    from fixed_league_fixture$$,
+  '22023', null, 'fixed-match validation rejects adjustment that does not match target degrees');
 
 set local role anon;
 select is((select count(*) from public.published_tournaments), 1::bigint,

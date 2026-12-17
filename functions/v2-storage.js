@@ -1,5 +1,7 @@
 const TournamentStorage = ((TournamentModel) => {
   const storageKey = "badmintonTournamentManagerV2";
+  const recoveryKey = `${storageKey}:recovery`;
+  const preMigrationBackupKey = `${storageKey}:pre-migration-backup`;
   const schemaVersion = 2;
   const applicationVersion = "2";
   const backupFormat = "badminton-tournament-manager-v2";
@@ -7,6 +9,9 @@ const TournamentStorage = ((TournamentModel) => {
   const categoryTypes = new Set(["doubles", "singles"]);
   const roundRobinTypes = new Set(["single", "double", "partial"]);
   const playoffFormats = new Set(["single-elimination", "semifinal", "quarterfinal", "top-4"]);
+  const categoryFormats = new Set(["group-round-robin", "single-league-fixed-matches"]);
+  const matchStatuses = new Set(["scheduled", "in-progress", "suspended", "completed", "cancelled"]);
+  const matchResultTypes = new Set(["win", "draw", "no-result"]);
 
   function isRecord(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -146,26 +151,64 @@ const TournamentStorage = ((TournamentModel) => {
         || !TournamentModel.getMatchResult(match, scoring).valid) {
       throw new TypeError(`Invalid legacy score at ${path}.`);
     }
+    if (match.status !== undefined && match.status !== null) {
+      if (!matchStatuses.has(match.status)) {
+        throw new TypeError(`Invalid match status at ${path}.status.`);
+      }
+      if (match.resultType !== undefined && match.resultType !== null
+          && !matchResultTypes.has(match.resultType)) {
+        throw new TypeError(`Invalid match result type at ${path}.resultType.`);
+      }
+      if (match.officialScore !== undefined && typeof match.officialScore !== "boolean") {
+        throw new TypeError(`Invalid official-score marker at ${path}.officialScore.`);
+      }
+      const statusResult = TournamentModel.getMatchResult(match, scoring);
+      if (!statusResult.valid) {
+        throw new TypeError(`Invalid match status/result at ${path}: ${statusResult.error}`);
+      }
+      if (match.status === "completed" && match.resultType === "draw"
+          && match.officialScore !== true && match.games.length
+          && match.games.some((game) => String(game.s1 ?? "").trim() || String(game.s2 ?? "").trim())
+          && match.retainedPartialScore !== true) {
+        // Administrative draws may retain a partial score only when explicitly
+        // marked as retained; otherwise games would look like an official score.
+        throw new TypeError(`Administrative draw has an unmarked score at ${path}.`);
+      }
+    } else if (match.resultType !== undefined && match.resultType !== null) {
+      throw new TypeError(`Match result type requires a status at ${path}.`);
+    }
     if (match.legacySingleGame !== undefined && typeof match.legacySingleGame !== "boolean") {
       throw new TypeError(`Invalid legacy score marker at ${path}.`);
     }
   }
 
-  function validateGroupMatches(matches, path, groups, entrants, scoring, fixtures) {
+  function validateGroupMatches(matches, path, groups, entrants, scoring, fixtures, category) {
     const pairings = new Set();
     validateEntityMap(matches, path, (match, matchPath, id) => {
       requireRecord(match, matchPath);
       if (match.id !== id) throw new TypeError(`Invalid match ID at ${matchPath}.`);
-      if (typeof match.groupId !== "string" || !hasOwn(groups, match.groupId)) {
+      const fixedLeague = category?.format === "single-league-fixed-matches";
+      if (fixedLeague) {
+        if (match.groupId !== "league") {
+          throw new TypeError(`Fixed-Match League match must use the league scope at ${matchPath}.`);
+        }
+      } else if (typeof match.groupId !== "string" || !hasOwn(groups, match.groupId)) {
         throw new TypeError(`Unknown match group at ${matchPath}.`);
       }
       if (typeof match.t1 !== "string" || typeof match.t2 !== "string"
           || !hasOwn(entrants, match.t1) || !hasOwn(entrants, match.t2) || match.t1 === match.t2) {
         throw new TypeError(`Invalid match participants at ${matchPath}.`);
       }
-      const group = groups[match.groupId];
-      if (!group.entrantIds.includes(match.t1) || !group.entrantIds.includes(match.t2)) {
-        throw new TypeError(`Match participants do not belong to its group at ${matchPath}.`);
+      if (fixedLeague) {
+        const leagueEntrants = category.fixedLeague?.entrantIds || [];
+        if (!leagueEntrants.includes(match.t1) || !leagueEntrants.includes(match.t2)) {
+          throw new TypeError(`Match participants do not belong to the Fixed-Match League at ${matchPath}.`);
+        }
+      } else {
+        const group = groups[match.groupId];
+        if (!group.entrantIds.includes(match.t1) || !group.entrantIds.includes(match.t2)) {
+          throw new TypeError(`Match participants do not belong to its group at ${matchPath}.`);
+        }
       }
       requireInteger(match.leg, `${matchPath}.leg`, 1);
       requireInteger(match.round, `${matchPath}.round`, 1);
@@ -175,11 +218,13 @@ const TournamentStorage = ((TournamentModel) => {
       validateGameScores(match, scoring, matchPath);
       const pair = [match.t1, match.t2].sort();
       const fixtureType = fixtures?.groups?.[match.groupId]?.roundRobinType || fixtures?.roundRobinType;
-      const pairingKey = fixtureType === "partial"
-        ? JSON.stringify([match.groupId, pair[0], pair[1]])
-        : JSON.stringify([match.groupId, match.leg, pair[0], pair[1]]);
-      if (pairings.has(pairingKey)) throw new TypeError(`Duplicate fixture at ${matchPath}.`);
-      pairings.add(pairingKey);
+      if (!fixedLeague) {
+        const pairingKey = fixtureType === "partial"
+          ? JSON.stringify([match.groupId, pair[0], pair[1]])
+          : JSON.stringify([match.groupId, match.leg, pair[0], pair[1]]);
+        if (pairings.has(pairingKey)) throw new TypeError(`Duplicate fixture at ${matchPath}.`);
+        pairings.add(pairingKey);
+      }
     });
   }
 
@@ -200,9 +245,31 @@ const TournamentStorage = ((TournamentModel) => {
     });
   }
 
-  function validateFixtures(fixtures, path, groups) {
+  function validateFixtures(fixtures, path, groups, category) {
     requireRecord(fixtures, path);
     if (Object.keys(fixtures).length === 0) return;
+    if (category?.format === "single-league-fixed-matches") {
+      if (fixtures.type !== "single-league-fixed-matches") {
+        throw new TypeError(`Invalid Fixed-Match League fixture configuration at ${path}.`);
+      }
+      requireInteger(fixtures.rounds, `${path}.rounds`, 1);
+      if (fixtures.rounds > TournamentModel.fixedLeagueLimits.maxRounds) {
+        throw new TypeError(`Fixed-Match League rounds exceed the safety limit at ${path}.rounds.`);
+      }
+      if (!Array.isArray(fixtures.byes)) {
+        throw new TypeError(`Invalid Fixed-Match League byes at ${path}.byes.`);
+      }
+      const leagueEntrants = category.fixedLeague?.entrantIds || [];
+      fixtures.byes.forEach((bye, index) => {
+        const byePath = `${path}.byes.${index}`;
+        requireRecord(bye, byePath);
+        requireInteger(bye.round, `${byePath}.round`, 1);
+        if (typeof bye.entrantId !== "string" || !leagueEntrants.includes(bye.entrantId)) {
+          throw new TypeError(`Invalid Fixed-Match League bye entrant at ${byePath}.`);
+        }
+      });
+      return;
+    }
     if (fixtures.type !== "round-robin" || !roundRobinTypes.has(fixtures.roundRobinType)) {
       throw new TypeError(`Invalid fixture configuration at ${path}.`);
     }
@@ -332,6 +399,120 @@ const TournamentStorage = ((TournamentModel) => {
     });
   }
 
+
+  function validateFixedLeague(category, path, entrants) {
+    const format = category.format === undefined ? "group-round-robin" : category.format;
+    if (!categoryFormats.has(format)) {
+      throw new TypeError(`Invalid category format at ${path}.format.`);
+    }
+    if (category.cancelledResolutionConfirmed !== undefined
+        && typeof category.cancelledResolutionConfirmed !== "boolean") {
+      throw new TypeError(`Invalid cancelled-match confirmation at ${path}.`);
+    }
+    if (format !== "single-league-fixed-matches") {
+      if (category.fixedLeague !== undefined && category.fixedLeague !== null) {
+        throw new TypeError(`Fixed-Match League settings require the fixed format at ${path}.fixedLeague.`);
+      }
+      return;
+    }
+    if (Object.keys(category.groups || {}).length) {
+      throw new TypeError(`Fixed-Match League categories cannot contain separate groups at ${path}.groups.`);
+    }
+    requireRecord(category.fixedLeague, `${path}.fixedLeague`);
+    const fixed = category.fixedLeague;
+    requireInteger(fixed.matchesPerEntrant, `${path}.fixedLeague.matchesPerEntrant`,
+      TournamentModel.fixedLeagueLimits.minMatchesPerEntrant);
+    if (fixed.matchesPerEntrant > TournamentModel.fixedLeagueLimits.maxMatchesPerEntrant) {
+      throw new TypeError(`Matches per entrant exceeds the safety limit at ${path}.fixedLeague.`);
+    }
+    if (!Array.isArray(fixed.entrantIds)
+        || new Set(fixed.entrantIds).size !== fixed.entrantIds.length
+        || fixed.entrantIds.some((id) => typeof id !== "string" || !hasOwn(entrants, id))) {
+      throw new TypeError(`Invalid Fixed-Match League entrants at ${path}.fixedLeague.entrantIds.`);
+    }
+    if (fixed.entrantIds.length > TournamentModel.fixedLeagueLimits.maxEntrants) {
+      throw new TypeError(`Fixed-Match League entrant count exceeds the safety limit at ${path}.fixedLeague.`);
+    }
+    requireRecord(fixed.targetDegrees, `${path}.fixedLeague.targetDegrees`);
+    const targetIds = Object.keys(fixed.targetDegrees).sort();
+    const entrantIds = fixed.entrantIds.slice().sort();
+    if (JSON.stringify(targetIds) !== JSON.stringify(entrantIds)) {
+      throw new TypeError(`Fixed-Match League target degrees must match its entrants at ${path}.fixedLeague.`);
+    }
+    const degrees = fixed.entrantIds.map((id) => fixed.targetDegrees[id]);
+    degrees.forEach((degree, index) => {
+      requireInteger(degree, `${path}.fixedLeague.targetDegrees.${fixed.entrantIds[index]}`);
+      if (Math.abs(degree - fixed.matchesPerEntrant) > 1) {
+        throw new TypeError(`Fixed-Match League target degrees must differ by at most one from the request at ${path}.fixedLeague.`);
+      }
+    });
+    if (degrees.length && Math.max(...degrees) - Math.min(...degrees) > 1) {
+      throw new TypeError(`Fixed-Match League target degrees are not fairly distributed at ${path}.fixedLeague.`);
+    }
+    const adjustmentRequired = (fixed.entrantIds.length * fixed.matchesPerEntrant) % 2 === 1;
+    if (fixed.entrantIds.length && adjustmentRequired) {
+      const adjustment = fixed.adjustment;
+      if (!isRecord(adjustment) || adjustment.confirmed !== true
+          || !["one-fewer", "one-extra"].includes(adjustment.mode)
+          || !fixed.entrantIds.includes(adjustment.entrantId)) {
+        throw new TypeError(`Fixed-Match League adjustment confirmation is required at ${path}.fixedLeague.adjustment.`);
+      }
+      const expected = fixed.matchesPerEntrant + (adjustment.mode === "one-extra" ? 1 : -1);
+      if (fixed.targetDegrees[adjustment.entrantId] !== expected
+          || fixed.entrantIds.some((id) => id !== adjustment.entrantId
+            && fixed.targetDegrees[id] !== fixed.matchesPerEntrant)) {
+        throw new TypeError(`Fixed-Match League adjustment does not match target degrees at ${path}.fixedLeague.`);
+      }
+    } else if (fixed.adjustment !== undefined && fixed.adjustment !== null) {
+      throw new TypeError(`Fixed-Match League adjustment is not required at ${path}.fixedLeague.adjustment.`);
+    }
+    if (typeof fixed.cancelledResolutionConfirmed !== "boolean") {
+      throw new TypeError(`Invalid cancelled-match confirmation at ${path}.fixedLeague.`);
+    }
+    if (fixed.generation !== null && fixed.generation !== undefined) {
+      requireRecord(fixed.generation, `${path}.fixedLeague.generation`);
+      ["seed", "fixtureCount", "rounds", "repeatCount", "completedEntrantByes",
+        "repeatLowerBound", "roundLowerBound", "searchNodesUsed", "searchBudget"]
+        .forEach((field) => {
+          if (fixed.generation[field] !== undefined) {
+            requireInteger(fixed.generation[field], `${path}.fixedLeague.generation.${field}`);
+          }
+        });
+      ["minimumRematchesProven", "minimumRoundsProven", "budgetExhausted"].forEach((field) => {
+        if (fixed.generation[field] !== undefined
+            && typeof fixed.generation[field] !== "boolean") {
+          throw new TypeError(`Invalid generation metadata at ${path}.fixedLeague.generation.${field}.`);
+        }
+      });
+      if (fixed.generation.byeCounts !== undefined) {
+        requireRecord(fixed.generation.byeCounts, `${path}.fixedLeague.generation.byeCounts`);
+        Object.entries(fixed.generation.byeCounts).forEach(([id, count]) => {
+          if (!fixed.entrantIds.includes(id)) {
+            throw new TypeError(`Unknown bye-count entrant at ${path}.fixedLeague.generation.byeCounts.`);
+          }
+          requireInteger(count, `${path}.fixedLeague.generation.byeCounts.${id}`);
+        });
+      }
+    }
+    const matches = Object.values(category.matches || {});
+    if (matches.length) {
+      if (!fixed.entrantIds.length || !fixed.generation) {
+        throw new TypeError(`Fixed-Match League fixtures require entrants and generation metadata at ${path}.`);
+      }
+      const validation = TournamentModel.validateFixedLeagueSchedule(
+        fixed.entrantIds,
+        fixed.targetDegrees,
+        matches
+      );
+      if (!validation.valid) {
+        throw new TypeError(`Invalid Fixed-Match League schedule at ${path}: ${validation.errors.join(" ")}`);
+      }
+      if (category.fixtures?.type !== "single-league-fixed-matches") {
+        throw new TypeError(`Fixed-Match League fixture metadata is required at ${path}.fixtures.`);
+      }
+    }
+  }
+
   function validateCategory(category, path, id) {
     requireRecord(category, path);
     if (category.id !== id || !categoryTypes.has(category.type)) {
@@ -376,7 +557,8 @@ const TournamentStorage = ((TournamentModel) => {
         && !roundRobinTypes.has(category.groupConfig.roundRobinType)) {
       throw new TypeError(`Invalid group round-robin configuration at ${path}.groupConfig.`);
     }
-    validateFixtures(category.fixtures, `${path}.fixtures`, category.groups);
+    validateFixedLeague(category, path, entrants);
+    validateFixtures(category.fixtures, `${path}.fixtures`, category.groups, category);
     validateScoring(category.scoring, `${path}.scoring`);
     validateGroupMatches(
       category.matches,
@@ -384,7 +566,8 @@ const TournamentStorage = ((TournamentModel) => {
       category.groups,
       entrants,
       category.scoring,
-      category.fixtures
+      category.fixtures,
+      category
     );
     validatePartialFixtureCounts(category.fixtures, category.matches, category.groups, `${path}.fixtures`);
     requireRecord(category.qualification, `${path}.qualification`);
@@ -439,15 +622,13 @@ const TournamentStorage = ((TournamentModel) => {
     if (!isRecord(matches)) return;
     Object.entries(matches).forEach(([id, match]) => {
       if (!isRecord(match)) return;
-      if (!Array.isArray(match.games)) {
-        const hasLegacyScore = match.s1 !== "" && match.s1 != null
-          && match.s2 !== "" && match.s2 != null;
-        if (!Array.isArray(match.games) || (match.games.length === 0 && hasLegacyScore)) {
-          match.games = hasLegacyScore
-            ? [{ s1: String(match.s1), s2: String(match.s2) }]
-            : [];
-          if (hasLegacyScore) match.legacySingleGame = true;
-        }
+      const hasLegacyScore = match.s1 !== "" && match.s1 != null
+        && match.s2 !== "" && match.s2 != null;
+      if (!Array.isArray(match.games) || (match.games.length === 0 && hasLegacyScore)) {
+        match.games = hasLegacyScore
+          ? [{ s1: String(match.s1), s2: String(match.s2) }]
+          : [];
+        if (hasLegacyScore) match.legacySingleGame = true;
       }
       if (match.groupId) {
         match.id = match.id || id;
@@ -485,6 +666,11 @@ const TournamentStorage = ((TournamentModel) => {
           lossPoints: 0,
           tieBreakers: ["matchPoints", "matchWins", "gameDifference", "pointDifference", "pointsScored"]
         }, scoring);
+        if (category.format === undefined) category.format = "group-round-robin";
+        if (category.fixedLeague === undefined) category.fixedLeague = null;
+        if (category.cancelledResolutionConfirmed === undefined) {
+          category.cancelledResolutionConfirmed = false;
+        }
         if (category.locked === undefined) category.locked = false;
         if (category.participants === undefined) category.participants = {};
         if (category.teams === undefined) category.teams = {};
@@ -519,6 +705,50 @@ const TournamentStorage = ((TournamentModel) => {
     return storage || window.localStorage;
   }
 
+  function preserveRawValue(target, key, raw, reason) {
+    const existing = target.getItem(key);
+    if (existing) {
+      try {
+        if (JSON.parse(existing).raw === raw) return;
+      } catch {
+        // Replace an unreadable preservation record with the current raw value.
+      }
+    }
+    target.setItem(key, JSON.stringify({
+      preservedAt: new Date().toISOString(),
+      reason,
+      raw
+    }));
+  }
+
+  function preserveRecoveryValue(target, raw, reason) {
+    try {
+      preserveRawValue(target, recoveryKey, raw, reason);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function getPreservedRawValue(storage, key) {
+    const preserved = getStorage(storage).getItem(key);
+    if (preserved === null) return null;
+    try {
+      const parsed = JSON.parse(preserved);
+      return typeof parsed.raw === "string" ? parsed.raw : preserved;
+    } catch {
+      return preserved;
+    }
+  }
+
+  function getRecoveryData(storage) {
+    return getPreservedRawValue(storage, recoveryKey);
+  }
+
+  function getPreMigrationBackup(storage) {
+    return getPreservedRawValue(storage, preMigrationBackupKey);
+  }
+
   function load(storage) {
     const target = getStorage(storage);
     const raw = target.getItem(storageKey);
@@ -528,23 +758,31 @@ const TournamentStorage = ((TournamentModel) => {
     try {
       envelope = JSON.parse(raw);
     } catch (error) {
-      throw new Error("Saved V2 data is not valid JSON; stored data was left untouched.");
+      preserveRecoveryValue(target, raw, "invalid-json");
+      throw new Error("Saved V2 data is not valid JSON; the original data was preserved for recovery and left untouched.");
     }
     if (!isRecord(envelope)) {
-      throw new Error("Saved V2 data uses an unsupported schema version; stored data was left untouched.");
+      preserveRecoveryValue(target, raw, "unsupported-schema");
+      throw new Error("Saved V2 data uses an unsupported schema version; the original data was preserved for recovery and left untouched.");
     }
-    if (envelope.schemaVersion === 1) {
-      const migrated = migrateV1ToV2(envelope.data);
-      normalizeCourtAssignments(migrated);
-      validateStore(migrated);
-      save(migrated, target);
-      return migrated;
+    try {
+      if (envelope.schemaVersion === 1) {
+        const migrated = migrateV1ToV2(envelope.data);
+        normalizeCourtAssignments(migrated);
+        validateStore(migrated);
+        preserveRawValue(target, preMigrationBackupKey, raw, "schema-v1-migration");
+        save(migrated, target);
+        return migrated;
+      }
+      if (envelope.schemaVersion !== schemaVersion) {
+        throw new Error("Saved V2 data uses an unsupported schema version; the original data was preserved for recovery and left untouched.");
+      }
+      normalizeCourtAssignments(envelope.data);
+      return validateStore(envelope.data);
+    } catch (error) {
+      preserveRecoveryValue(target, raw, "load-failed");
+      throw error;
     }
-    if (envelope.schemaVersion !== schemaVersion) {
-      throw new Error("Saved V2 data uses an unsupported schema version; stored data was left untouched.");
-    }
-    normalizeCourtAssignments(envelope.data);
-    return validateStore(envelope.data);
   }
 
   function save(store, storage) {
@@ -597,6 +835,10 @@ const TournamentStorage = ((TournamentModel) => {
 
   return {
     storageKey,
+    recoveryKey,
+    preMigrationBackupKey,
+    getRecoveryData,
+    getPreMigrationBackup,
     schemaVersion,
     applicationVersion,
     backupFormat,
