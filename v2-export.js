@@ -346,7 +346,8 @@ const TournamentFixturePdf = (() => {
     for (let index = 0; index < gamesPerMatch; index += 1) {
       columns.push({ label: `Game ${index + 1}`, weight: 17, className: "score-cell" });
     }
-    columns.push({ label: "Difference of Points", weight: 28, className: "difference-cell" });
+    columns.push({ label: "Difference of Points", weight: 28, className: "difference-cell" },
+      { label: "Referees", weight: 36, className: "referee-cell" });
     return { columns, gamesPerMatch };
   }
 
@@ -392,6 +393,7 @@ const TournamentFixturePdf = (() => {
           ${includeTime ? `<td class="time-cell">${escapeHtml(time)}</td>` : ""}
           ${scoreFields}
           <td class="difference-cell">${result.enteredGamesCount && result.officialScore ? escapeHtml(String(result.pointsScored[0]-result.pointsScored[1])) : `<span class="writing-line"></span>`}</td>
+          <td class="referee-cell">${escapeHtml([match.referees?.main,...(match.referees?.assistants||[])].filter(Boolean).map(id=>tournament.referees?.[id]?.name||"").filter(Boolean).join(", "))}</td>
         </tr>
       `;
     }).join("");

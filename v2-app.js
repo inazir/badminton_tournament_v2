@@ -1243,7 +1243,7 @@ function renderMatchEditor(match, category, entrantNames, courtOptions, courtCon
       <div class="match-fields">
         ${renderMatchTimeField(match)}
         <label>Court<select data-field="court">${courtOptions(match.courtId)}</select></label>
-        ${renderMatchStatusFields(match, category)}
+        ${renderMatchStatusFields(match, category)}${refereeFields(match)}
       </div>
       ${courtConflictIds.has(match.id) ? `<p class="form-error">Court scheduling conflict: another match uses this court at an overlapping time.</p>` : ""}
       ${renderGameScoreRows(match, category.scoring, firstName, secondName)}
@@ -1259,6 +1259,13 @@ function renderMatchEditor(match, category, entrantNames, courtOptions, courtCon
   `;
 }
 
+function refereeFields(match){const t=getSelectedTournament();const refs=Object.values(t?.referees||{});const opts=(sel)=>`<option value="">None</option>`+refs.map(r=>`<option value="${escapeHtml(r.id)}" ${sel===r.id?"selected":""}>${escapeHtml(r.name)}</option>`).join("");const a=match.referees||{};return `<label>Main referee<select data-field="referee-main">${opts(a.main)}</select></label><label>Assistant 1<select data-field="referee-a1">${opts((a.assistants||[])[0])}</select></label><label>Assistant 2<select data-field="referee-a2">${opts((a.assistants||[])[1])}</select></label>`;}
+function renderReferees(){const el=document.getElementById("referee-list");if(!el)return;const t=getSelectedTournament();el.textContent=t?Object.values(t.referees||{}).map(r=>r.name+(r.playerId?" (player)":" (external)")).join(", ")||"No referees yet.":"Select a tournament.";}
+document.addEventListener("click",(e)=>{
+ if(e.target.id==="add-referee"){const t=getSelectedTournament();const name=document.getElementById("referee-name").value.trim();if(!t||!name)return;t.referees=t.referees||{};const r=TournamentModel.createReferee({name});t.referees[r.id]=r;renderReferees();renderFixtures();saveV2State();}
+ if(e.target.id==="add-player-referees"){const t=getSelectedTournament(),c=getSelectedCategory();if(!t||!c)return;t.referees=t.referees||{};Object.values(c.participants||{}).forEach(pl=>{if(!Object.values(t.referees).some(r=>r.playerId===pl.id)){const r=TournamentModel.createReferee({name:pl.name,playerId:pl.id});t.referees[r.id]=r;}});renderReferees();renderFixtures();saveV2State();}
+ if(e.target.id==="auto-referees"){const t=getSelectedTournament(),c=getSelectedCategory();if(!t||!c)return;const plan=TournamentModel.autoAssignReferees(t,c);if(!plan.length){alert("No unassigned matches or no eligible referees.");return;}if(!window.confirm(`Auto-assign main referees to ${plan.length} match(es)? Existing assignments are preserved.`))return;plan.forEach(x=>{c.matches[x.matchId].referees={main:x.refereeId,assistants:c.matches[x.matchId].referees?.assistants||[]};});renderFixtures();saveV2State();}
+});
 function updateFixedFixtureOptions(category) {
   const entrants = getCategoryEntrants(category);
   const matchesInput = document.getElementById("fixed-matches-per-entrant");
@@ -1285,7 +1292,7 @@ function updateFixedFixtureOptions(category) {
   return plan;
 }
 
-function renderFixtures() {
+function renderFixtures() { renderReferees();
   const tournament = getSelectedTournament();
   const category = getSelectedCategory();
   const context = document.getElementById("fixture-context");

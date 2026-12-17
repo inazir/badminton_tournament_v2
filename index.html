@@ -328,6 +328,11 @@
           <p id="fixture-error" class="form-error" role="alert"></p>
           <button class="primary-btn" type="submit">Generate fixtures</button>
         </form>
+        <div class="card"><h3>Referees</h3><div id="referee-list" class="context-text"></div>
+        <label>External referee name <input id="referee-name" type="text"></label>
+        <button class="small-btn" type="button" id="add-referee">Add external referee</button>
+        <button class="small-btn" type="button" id="add-player-referees">Add category players as referees</button>
+        <button class="small-btn" type="button" id="auto-referees">Auto-assign referees</button></div>
         <div id="fixture-list" class="empty-state">Approve groups before generating fixtures.</div>
       </div>
     </section>
@@ -398,13 +403,13 @@
     </section>
   </main>
 
-  <script src="v2-model.js?v=fix10"></script>
-  <script src="v2-storage.js?v=fix10"></script>
+  <script src="v2-model.js?v=ref1"></script>
+  <script src="v2-storage.js?v=ref1"></script>
   <script src="v2-repository.js"></script>
-  <script src="v2-export.js?v=fix10"></script>
+  <script src="v2-export.js?v=ref1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="v2-supabase.js"></script>
-  <script src="v2-app.js?v=fix10"></script>
+  <script src="v2-app.js?v=ref1"></script>
 </body>
 </html>

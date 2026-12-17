@@ -29,9 +29,8 @@ const TournamentModel = (() => {
       endDate: input.endDate || "",
       description: String(input.description || "").trim(),
       status: allowedStatuses.includes(input.status) ? input.status : "draft",
-      courts: input.courts && typeof input.courts === "object"
-        ? input.courts
-        : {},
+      courts: input.courts && typeof input.courts === "object" ? input.courts : {},
+      referees: input.referees && typeof input.referees === "object" ? input.referees : {},
       categories: {}
     };
   }
@@ -1962,7 +1961,12 @@ const TournamentModel = (() => {
     if(!rows.length && !errors.length) errors.push("No player rows found.");
     return {rows,errors};
   }
+
+  function createReferee(input={}){const name=String(input.name||"").trim();if(!name)throw new TypeError("Referee name required.");return{id:input.id||createId("referee"),name,playerId:input.playerId||null};}
+  function validateRefereeAssignment(tournament,match,assignment){const refs=tournament.referees||{};const ids=[assignment.main,...(assignment.assistants||[])].filter(Boolean);if((assignment.assistants||[]).length>2)return "At most two assistant referees.";if(new Set(ids).size!==ids.length)return "Same person cannot hold multiple referee roles in one match.";for(const id of ids)if(!refs[id])return "Referee does not belong to this tournament.";return null;}
+  function autoAssignReferees(tournament,category){const refs=Object.values(tournament.referees||{});const plan=[];let last=null;const matches=Object.values(category.matches||{});for(const m of matches){if(m.referees?.main)continue;const playing=new Set([m.t1,m.t2]);const eligible=refs.filter(r=>!playing.has(r.playerId)&&!(m.time&&matches.some(o=>o!==m&&o.time===m.time&&(o.referees?.main===r.id||o.t1===r.playerId||o.t2===r.playerId))));const pick=eligible.find(r=>r.id!==last)||eligible[0];if(pick){plan.push({matchId:m.id,refereeId:pick.id});last=pick.id;}}return plan;}
   return {
+    createReferee,validateRefereeAssignment,autoAssignReferees,
     parsePlayerCsv,
     allowedStatuses,
     categoryFormats,
