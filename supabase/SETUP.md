@@ -95,15 +95,15 @@ supabase test db
 supabase stop --no-backup
 ```
 
-`supabase/tests/rls.test.sql` plans **63 pgTAP assertions**. It covers private
+`supabase/tests/rls.test.sql` plans **64 pgTAP assertions**. It covers private
 schema/function permissions, owner/organizer/scorer/visitor roles, direct-write
 denial, invitations, revocation, scorer-request approval and rejection,
 duplicate tournament IDs in an approval, score validation/persistence,
 full-store save behaviour, public projection privacy, champion/tie projection
 and deleted-tournament cleanup.
 
-The other SQL files under `supabase/tests/` are diagnostics, not the primary
-pgTAP suite.
+Diagnostic SQL files live under `supabase/diagnostics/`, outside the
+`supabase test db` path, and are not part of the pgTAP suite.
 
 GitHub Actions CI is prepared to run `supabase start` and `supabase test db`
 on pushes to `main`/`phase-1/**` and pull requests. CI has not verified this

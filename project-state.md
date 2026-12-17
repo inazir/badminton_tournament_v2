@@ -46,7 +46,7 @@ Supabase without separate approval.
   `approve`/`reject` to stored statuses `approved`/`rejected`, deduplicates
   tournament IDs and limits approval to 100 tournaments. It is prepared for
   staging only and has **not** been applied to production. The pgTAP plan was
-  increased from 54 to 63 assertions to cover invalid actions, approval,
+  increased from 54 to 64 assertions to cover invalid actions, approval,
   duplicate tournament IDs, assignment/role creation and rejection.
 - **C. Data integrity:**
   - Corrupt or unsupported LocalStorage data is preserved under
@@ -88,8 +88,8 @@ Supabase without separate approval.
   2. `20260120000001_backend.sql`
   3. `20261203000000_harden_app_private_exec.sql`
   4. `20261216000000_fix_scorer_request_review.sql` (Phase 1; staging first)
-- `supabase/tests/rls.test.sql`: 63-assertion pgTAP suite. Other SQL files in
-  that directory are diagnostics.
+- `supabase/tests/rls.test.sql`: 64-assertion pgTAP suite. Diagnostic SQL files live under
+  `supabase/diagnostics/` so `supabase test db` does not execute them.
 - Firebase remains a parallel historical implementation under `app.js`,
   `v2-firebase.js`, `firebase-config.js`, rules files and `functions/`.
   Draft/proposed Firebase rules are review artifacts and must not be deployed
