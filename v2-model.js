@@ -1,9 +1,22 @@
 const TournamentModel = (() => {
   const allowedStatuses = ["draft", "published", "completed", "archived"];
+  const categoryFormats = ["group-round-robin", "single-league-fixed-matches"];
+  const matchStatuses = ["scheduled", "in-progress", "suspended", "completed", "cancelled"];
+  const matchResultTypes = ["win", "draw", "no-result"];
+  const fixedLeagueLimits = Object.freeze({
+    minEntrants: 2,
+    maxEntrants: 64,
+    minMatchesPerEntrant: 1,
+    maxMatchesPerEntrant: 32,
+    maxFixtures: 512,
+    maxRounds: 64,
+    defaultSearchBudget: 200000,
+    maxSearchBudget: 1000000
+  });
 
   function createId(prefix) {
-    if (window.crypto && window.crypto.randomUUID) {
-      return `${prefix}_${window.crypto.randomUUID()}`;
+    if (globalThis.crypto && globalThis.crypto.randomUUID) {
+      return `${prefix}_${globalThis.crypto.randomUUID()}`;
     }
     return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   }
@@ -28,6 +41,17 @@ const TournamentModel = (() => {
       id: input.id || createId("category"),
       name: String(input.name || "").trim(),
       type: input.type === "singles" ? "singles" : "doubles",
+      format: categoryFormats.includes(input.format) ? input.format : "group-round-robin",
+      fixedLeague: input.format === "single-league-fixed-matches"
+        ? {
+          matchesPerEntrant: Number.isInteger(input.matchesPerEntrant) ? input.matchesPerEntrant : 3,
+          entrantIds: [],
+          targetDegrees: {},
+          adjustment: null,
+          generation: null,
+          cancelledResolutionConfirmed: false
+        }
+        : null,
       locked: false,
       participants: {},
       teams: {},
@@ -48,7 +72,8 @@ const TournamentModel = (() => {
         maxPoints: 30,
         winPoints: 2,
         lossPoints: 0,
-        drawPoints: 0,
+        drawPoints: 1,
+        policyVersion: 2,
         tieBreakers: defaultTieBreakers()
       },
       qualification: {
@@ -272,9 +297,829 @@ const TournamentModel = (() => {
     return { matches: rounds.flat(), byes: [], rounds: rounds.length };
   }
 
+  function isFixedLeagueCategory(category) {
+    return Boolean(category && category.format === "single-league-fixed-matches");
+  }
+
+  function entrantIdsForCategory(category, useSnapshot = true) {
+    if (!category) return [];
+    if (useSnapshot && isFixedLeagueCategory(category)
+        && Array.isArray(category.fixedLeague?.entrantIds)
+        && category.fixedLeague.entrantIds.length) {
+      return category.fixedLeague.entrantIds.slice();
+    }
+    const entrants = category.type === "doubles" ? category.teams : category.participants;
+    return Object.keys(entrants || {});
+  }
+
+  function seededRandom(seed) {
+    let state = (Number(seed) || 1) >>> 0;
+    return () => {
+      state += 0x6D2B79F5;
+      let value = state;
+      value = Math.imul(value ^ (value >>> 15), value | 1);
+      value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function planFixedLeagueSchedule(entrantIds, matchesPerEntrant, adjustment = null) {
+    if (!Array.isArray(entrantIds) || new Set(entrantIds).size !== entrantIds.length
+        || entrantIds.some((id) => typeof id !== "string" || !id)) {
+      return { status: "invalid", error: "Fixed-Match League entrants must be unique IDs." };
+    }
+    if (entrantIds.length < fixedLeagueLimits.minEntrants
+        || entrantIds.length > fixedLeagueLimits.maxEntrants) {
+      return {
+        status: "invalid",
+        error: `Fixed-Match League supports ${fixedLeagueLimits.minEntrants} to ${fixedLeagueLimits.maxEntrants} entrants.`
+      };
+    }
+    if (!Number.isInteger(matchesPerEntrant)
+        || matchesPerEntrant < fixedLeagueLimits.minMatchesPerEntrant
+        || matchesPerEntrant > fixedLeagueLimits.maxMatchesPerEntrant) {
+      return {
+        status: "invalid",
+        error: `Matches per entrant must be a whole number from ${fixedLeagueLimits.minMatchesPerEntrant} to ${fixedLeagueLimits.maxMatchesPerEntrant}.`
+      };
+    }
+    const adjustmentRequired = (entrantIds.length * matchesPerEntrant) % 2 === 1;
+    if (!adjustmentRequired && adjustment) {
+      return { status: "invalid", error: "No adjustment is required for this configuration." };
+    }
+    if (adjustmentRequired && !adjustment) {
+      return {
+        status: "adjustment-required",
+        entrantIds: entrantIds.slice(),
+        matchesPerEntrant,
+        options: [
+          {
+            mode: "one-fewer",
+            description: "One selected entrant plays one fewer match; every other entrant plays the requested number."
+          },
+          {
+            mode: "one-extra",
+            description: "One selected entrant plays one extra match; every other entrant plays the requested number."
+          }
+        ]
+      };
+    }
+    const targetDegrees = Object.fromEntries(entrantIds.map((id) => [id, matchesPerEntrant]));
+    let normalizedAdjustment = null;
+    if (adjustmentRequired) {
+      if (!adjustment || !["one-fewer", "one-extra"].includes(adjustment.mode)
+          || !entrantIds.includes(adjustment.entrantId)
+          || adjustment.confirmed !== true) {
+        return {
+          status: "adjustment-required",
+          entrantIds: entrantIds.slice(),
+          matchesPerEntrant,
+          error: "Choose and confirm which entrant receives the adjusted match count."
+        };
+      }
+      targetDegrees[adjustment.entrantId] += adjustment.mode === "one-extra" ? 1 : -1;
+      normalizedAdjustment = {
+        mode: adjustment.mode,
+        entrantId: adjustment.entrantId,
+        confirmed: true
+      };
+    }
+    const fixtureCount = Object.values(targetDegrees).reduce((sum, degree) => sum + degree, 0) / 2;
+    if (!Number.isInteger(fixtureCount) || fixtureCount > fixedLeagueLimits.maxFixtures) {
+      return {
+        status: "invalid",
+        error: `This configuration exceeds the ${fixedLeagueLimits.maxFixtures}-fixture safety limit.`
+      };
+    }
+    const maxDegree = Math.max(...Object.values(targetDegrees));
+    const roundLowerBound = Math.max(
+      maxDegree,
+      Math.ceil(fixtureCount / Math.floor(entrantIds.length / 2))
+    );
+    if (roundLowerBound > fixedLeagueLimits.maxRounds) {
+      return {
+        status: "invalid",
+        error: `This configuration exceeds the ${fixedLeagueLimits.maxRounds}-round safety limit.`
+      };
+    }
+    return {
+      status: "ready",
+      entrantIds: entrantIds.slice(),
+      matchesPerEntrant,
+      targetDegrees,
+      adjustment: normalizedAdjustment,
+      fixtureCount,
+      roundLowerBound
+    };
+  }
+
+  function validateFixedLeagueSchedule(entrantIds, targetDegrees, matches) {
+    const errors = [];
+    if (!Array.isArray(entrantIds) || !targetDegrees || !Array.isArray(matches)) {
+      return { valid: false, errors: ["Entrants, target degrees and matches are required."] };
+    }
+    const entrantSet = new Set(entrantIds);
+    const degrees = Object.fromEntries(entrantIds.map((id) => [id, 0]));
+    const ids = new Set();
+    const roundEntrants = new Map();
+    matches.forEach((match, index) => {
+      if (!match || typeof match !== "object") {
+        errors.push(`Match ${index + 1} is invalid.`);
+        return;
+      }
+      if (match.id) {
+        if (ids.has(match.id)) errors.push(`Duplicate fixture ID ${match.id}.`);
+        ids.add(match.id);
+      }
+      if (!entrantSet.has(match.t1) || !entrantSet.has(match.t2) || match.t1 === match.t2) {
+        errors.push(`Match ${index + 1} has invalid entrants.`);
+        return;
+      }
+      if (!Number.isInteger(match.round) || match.round < 1
+          || match.round > fixedLeagueLimits.maxRounds) {
+        errors.push(`Match ${index + 1} has an invalid round.`);
+        return;
+      }
+      degrees[match.t1] += 1;
+      degrees[match.t2] += 1;
+      if (!roundEntrants.has(match.round)) roundEntrants.set(match.round, new Set());
+      const inRound = roundEntrants.get(match.round);
+      if (inRound.has(match.t1) || inRound.has(match.t2)) {
+        errors.push(`An entrant plays twice in round ${match.round}.`);
+      }
+      inRound.add(match.t1);
+      inRound.add(match.t2);
+    });
+    entrantIds.forEach((id) => {
+      if (degrees[id] !== targetDegrees[id]) {
+        errors.push(`${id} has ${degrees[id]} matches instead of ${targetDegrees[id]}.`);
+      }
+    });
+    return { valid: errors.length === 0, errors, degrees };
+  }
+
+  // Maximum-cardinality matching in a general graph (Edmonds' blossom
+  // algorithm). Used to find a perfect matching for the playing entrants in
+  // one round while avoiding repeated opponents where possible.
+  function maximumMatching(vertexCount, adjacency) {
+    const mate = Array(vertexCount).fill(-1);
+    const parent = Array(vertexCount).fill(-1);
+    const orig = Array(vertexCount).fill(0);
+    const used = Array(vertexCount).fill(false);
+    const blossom = Array(vertexCount).fill(false);
+    const queue = [];
+
+    function lowestCommonAncestor(left, right) {
+      const seen = Array(vertexCount).fill(false);
+      let a = left;
+      while (true) {
+        a = orig[a];
+        seen[a] = true;
+        if (mate[a] === -1) break;
+        a = parent[mate[a]];
+      }
+      let b = right;
+      while (true) {
+        b = orig[b];
+        if (seen[b]) return b;
+        if (mate[b] === -1) break;
+        b = parent[mate[b]];
+      }
+      return -1;
+    }
+
+    function markPath(vertex, base, child) {
+      let current = vertex;
+      let nextChild = child;
+      while (orig[current] !== base) {
+        blossom[orig[current]] = true;
+        blossom[orig[mate[current]]] = true;
+        parent[current] = nextChild;
+        nextChild = mate[current];
+        current = parent[mate[current]];
+      }
+    }
+
+    function augmentPath(finish) {
+      let current = finish;
+      while (current !== -1) {
+        const previous = parent[current];
+        const next = previous === -1 ? -1 : mate[previous];
+        mate[current] = previous;
+        if (previous !== -1) mate[previous] = current;
+        current = next;
+      }
+    }
+
+    function findPath(root) {
+      used.fill(false);
+      parent.fill(-1);
+      for (let index = 0; index < vertexCount; index += 1) orig[index] = index;
+      queue.length = 0;
+      used[root] = true;
+      queue.push(root);
+      for (let queueIndex = 0; queueIndex < queue.length; queueIndex += 1) {
+        const vertex = queue[queueIndex];
+        for (const to of adjacency[vertex]) {
+          if (orig[vertex] === orig[to] || mate[vertex] === to) continue;
+          if (to === root || (mate[to] !== -1 && parent[mate[to]] !== -1)) {
+            const base = lowestCommonAncestor(vertex, to);
+            blossom.fill(false);
+            markPath(vertex, base, to);
+            markPath(to, base, vertex);
+            for (let index = 0; index < vertexCount; index += 1) {
+              if (blossom[orig[index]]) {
+                orig[index] = base;
+                if (!used[index]) {
+                  used[index] = true;
+                  queue.push(index);
+                }
+              }
+            }
+          } else if (parent[to] === -1) {
+            parent[to] = vertex;
+            if (mate[to] === -1) {
+              augmentPath(to);
+              return true;
+            }
+            const next = mate[to];
+            used[next] = true;
+            queue.push(next);
+          }
+        }
+      }
+      return false;
+    }
+
+    for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+      if (mate[vertex] !== -1) continue;
+      for (const to of adjacency[vertex]) {
+        if (mate[to] === -1) {
+          mate[vertex] = to;
+          mate[to] = vertex;
+          break;
+        }
+      }
+    }
+    for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+      if (mate[vertex] === -1) findPath(vertex);
+    }
+    return mate;
+  }
+
+  function generateFixedLeagueSchedule(entrantIds, matchesPerEntrant, options = {}) {
+    const plan = planFixedLeagueSchedule(entrantIds, matchesPerEntrant, options.adjustment || null);
+    if (plan.status !== "ready") return { ...plan, matches: [], byes: [] };
+
+    const requestedBudget = options.searchBudget === undefined
+      ? fixedLeagueLimits.defaultSearchBudget
+      : options.searchBudget;
+    if (!Number.isInteger(requestedBudget) || requestedBudget < 1
+        || requestedBudget > fixedLeagueLimits.maxSearchBudget) {
+      return {
+        status: "invalid",
+        error: `Search budget must be a whole number from 1 to ${fixedLeagueLimits.maxSearchBudget}.`,
+        matches: [],
+        byes: []
+      };
+    }
+    const seed = Number.isInteger(options.seed) ? options.seed : 1;
+    // A search node is one bounded construction/evaluation step: one round
+    // matching search, one complete-graph cycle, or one round-ordering pass.
+    // The counter is checked before it is incremented, so the reported
+    // searchNodesUsed can never exceed searchBudget.
+    const budget = { used: 0, limit: requestedBudget, exhausted: false };
+    const consume = (amount = 1) => {
+      if (budget.used + amount > budget.limit) {
+        budget.exhausted = true;
+        return false;
+      }
+      budget.used += amount;
+      return true;
+    };
+
+    const entrantCount = entrantIds.length;
+    const target = entrantIds.map((id) => plan.targetDegrees[id]);
+    const possiblePairs = entrantCount * (entrantCount - 1) / 2;
+    const repeatLowerBound = Math.max(
+      0,
+      plan.fixtureCount - possiblePairs,
+      Math.ceil(target.reduce((sum, degree) =>
+        sum + Math.max(0, degree - (entrantCount - 1)), 0) / 2)
+    );
+    const roundLowerBound = plan.roundLowerBound;
+
+    const shuffle = (values, random) => {
+      const result = values.slice();
+      for (let index = result.length - 1; index > 0; index -= 1) {
+        const swap = Math.floor(random() * (index + 1));
+        [result[index], result[swap]] = [result[swap], result[index]];
+      }
+      return result;
+    };
+
+    // Circle-method 1-factorisation. For an even entrant count this gives
+    // entrantCount-1 perfect-matching rounds covering every pair once. For
+    // an odd count a dummy bye entrant gives entrantCount near-perfect
+    // rounds covering every pair once, with each entrant bye exactly once.
+    function circleRounds(order) {
+      const vertices = entrantCount % 2 === 0 ? order.slice() : [...order, -1];
+      const size = vertices.length;
+      let arrangement = vertices.slice();
+      const rounds = [];
+      for (let round = 0; round < size - 1; round += 1) {
+        const matches = [];
+        for (let index = 0; index < size / 2; index += 1) {
+          const left = arrangement[index];
+          const right = arrangement[size - 1 - index];
+          if (left !== -1 && right !== -1) matches.push([left, right]);
+        }
+        rounds.push(matches);
+        arrangement = [
+          arrangement[0],
+          arrangement[size - 1],
+          ...arrangement.slice(1, size - 1)
+        ];
+      }
+      return rounds;
+    }
+
+    function evenEntrantRounds(random) {
+      // Repeated circle cycles: each full cycle contributes entrantCount-1
+      // rounds and one match against every opponent, so the total round
+      // count equals the target degree (the mathematical lower bound) and
+      // repeated opponents are balanced across cycles.
+      const rounds = [];
+      let remaining = target[0];
+      while (remaining > 0) {
+        if (!consume()) return null;
+        const cycle = circleRounds(shuffle(
+          Array.from({ length: entrantCount }, (_, index) => index),
+          random
+        ));
+        const take = Math.min(remaining, entrantCount - 1);
+        rounds.push(...cycle.slice(0, take));
+        remaining -= take;
+      }
+      return rounds;
+    }
+
+    // Odd entrant counts: decompose the target degrees into complete-graph
+    // cycles (each entrantCount rounds, every pair once) plus a remainder
+    // whose maximum degree is at most entrantCount-1. The remainder is built
+    // directly by bye quota: in R rounds entrant i must be bye exactly
+    // R-target[i] times, so exact degrees and the lower-bound round count
+    // are guaranteed by construction if every round's playing entrants can
+    // be perfectly matched. Maximum matching first tries pairs that have
+    // not met yet, then progressively allows repeats.
+    function remainderRounds(remainderTarget, remainderRoundCount, random) {
+      const byeCounts = remainderTarget.map((degree) => remainderRoundCount - degree);
+      const totalByes = byeCounts.reduce((sum, count) => sum + count, 0);
+      // Bye-group sizes must have the same parity as the entrant count so
+      // the playing entrants can be perfectly matched. Sizes are balanced
+      // in steps of two to spread byes evenly across rounds.
+      const byeSizes = Array(remainderRoundCount).fill(1);
+      let unassigned = totalByes - remainderRoundCount;
+      let sizeIndex = 0;
+      while (unassigned > 0) {
+        byeSizes[sizeIndex % remainderRoundCount] += 2;
+        unassigned -= 2;
+        sizeIndex += 1;
+      }
+
+      const byeGroups = Array.from({ length: remainderRoundCount }, () => []);
+      const byeStubs = [];
+      byeCounts.forEach((count, entrant) => {
+        for (let index = 0; index < count; index += 1) byeStubs.push(entrant);
+      });
+      for (const entrant of shuffle(byeStubs, random)) {
+        const candidates = byeGroups
+          .map((group, index) => ({ group, index }))
+          .filter(({ group, index }) =>
+            group.length < byeSizes[index] && !group.includes(entrant));
+        if (!candidates.length) return null;
+        candidates.sort((left, right) =>
+          (byeSizes[right.index] - right.group.length)
+          - (byeSizes[left.index] - left.group.length)
+          || random() - 0.5);
+        byeGroups[candidates[0].index].push(entrant);
+      }
+
+      const pairCounts = Array.from(
+        { length: entrantCount },
+        () => Array(entrantCount).fill(0)
+      );
+      const rounds = [];
+      const groupOrder = byeGroups
+        .map((group, index) => index)
+        .sort((left, right) => byeGroups[right].length - byeGroups[left].length);
+      for (const groupIndex of groupOrder) {
+        if (!consume()) return null;
+        const bye = new Set(byeGroups[groupIndex]);
+        const playing = Array.from({ length: entrantCount }, (_, index) => index)
+          .filter((entrant) => !bye.has(entrant));
+        let mate = null;
+        const maxPairCount = Math.max(
+          0,
+          ...playing.flatMap((left) => playing.map((right) => pairCounts[left][right]))
+        );
+        for (let threshold = 0; threshold <= maxPairCount && !mate; threshold += 1) {
+          const adjacency = Array.from({ length: entrantCount }, () => []);
+          for (const left of playing) {
+            for (const right of playing) {
+              if (left !== right && pairCounts[left][right] <= threshold) {
+                adjacency[left].push(right);
+              }
+            }
+            adjacency[left] = shuffle(adjacency[left], random);
+          }
+          const candidate = maximumMatching(entrantCount, adjacency);
+          if (playing.every((entrant) => candidate[entrant] !== -1)) mate = candidate;
+        }
+        if (!mate) return null;
+        const matches = [];
+        for (const left of playing) {
+          if (left < mate[left]) {
+            matches.push([left, mate[left]]);
+            pairCounts[left][mate[left]] += 1;
+            pairCounts[mate[left]][left] += 1;
+          }
+        }
+        rounds.push(matches);
+      }
+      return rounds;
+    }
+
+    function oddEntrantRounds(random) {
+      const minimumDegree = Math.min(...target);
+      const completeCycles = Math.floor(minimumDegree / (entrantCount - 1));
+      const remainderTarget = target.map(
+        (degree) => degree - completeCycles * (entrantCount - 1)
+      );
+      const remainderFixtures = remainderTarget.reduce((sum, degree) => sum + degree, 0) / 2;
+      const remainderRoundsCount = remainderFixtures === 0
+        ? 0
+        : Math.max(
+          Math.max(...remainderTarget),
+          Math.ceil(remainderFixtures / Math.floor(entrantCount / 2))
+        );
+      const rounds = [];
+      for (let cycle = 0; cycle < completeCycles; cycle += 1) {
+        if (!consume()) return null;
+        rounds.push(...circleRounds(shuffle(
+          Array.from({ length: entrantCount }, (_, index) => index),
+          random
+        )));
+      }
+      if (remainderFixtures > 0) {
+        const remainder = remainderRounds(remainderTarget, remainderRoundsCount, random);
+        if (!remainder) return null;
+        rounds.push(...remainder);
+      }
+      return rounds;
+    }
+
+    function evaluateRounds(rounds) {
+      const pairCounts = new Map();
+      let repeatCount = 0;
+      rounds.forEach((round) => round.forEach(([left, right]) => {
+        const key = left < right ? `${left}:${right}` : `${right}:${left}`;
+        const count = pairCounts.get(key) || 0;
+        if (count > 0) repeatCount += 1;
+        pairCounts.set(key, count + 1);
+      }));
+      const completedEntrantByes = (orderedRounds) => {
+        const played = Array(entrantCount).fill(0);
+        let completed = 0;
+        orderedRounds.forEach((round) => {
+          const playing = new Set(round.flat());
+          for (let entrant = 0; entrant < entrantCount; entrant += 1) {
+            if (!playing.has(entrant) && played[entrant] >= target[entrant]) {
+              completed += 1;
+            }
+          }
+          round.flat().forEach((entrant) => { played[entrant] += 1; });
+        });
+        return completed;
+      };
+
+      // Order rounds so entrants who have already reached their target are
+      // bye as rarely as possible: greedy choice, then pairwise-swap local
+      // improvement. This only permutes rounds; pairings and degrees are
+      // unchanged.
+      const played = Array(entrantCount).fill(0);
+      const remaining = rounds.slice();
+      const ordered = [];
+      while (remaining.length) {
+        let bestIndex = 0;
+        let bestScore = null;
+        remaining.forEach((round, index) => {
+          const playing = new Set(round.flat());
+          let completed = 0;
+          for (let entrant = 0; entrant < entrantCount; entrant += 1) {
+            if (!playing.has(entrant) && played[entrant] >= target[entrant]) {
+              completed += 1;
+            }
+          }
+          const score = [completed, -round.length, index];
+          if (!bestScore
+              || score[0] < bestScore[0]
+              || (score[0] === bestScore[0] && score[1] < bestScore[1])) {
+            bestScore = score;
+            bestIndex = index;
+          }
+        });
+        const [round] = remaining.splice(bestIndex, 1);
+        ordered.push(round);
+        round.flat().forEach((entrant) => { played[entrant] += 1; });
+      }
+      let improved = true;
+      while (improved) {
+        improved = false;
+        const current = completedEntrantByes(ordered);
+        for (let left = 0; left < ordered.length && !improved; left += 1) {
+          for (let right = left + 1; right < ordered.length; right += 1) {
+            [ordered[left], ordered[right]] = [ordered[right], ordered[left]];
+            if (completedEntrantByes(ordered) < current) {
+              improved = true;
+              break;
+            }
+            [ordered[left], ordered[right]] = [ordered[right], ordered[left]];
+          }
+        }
+      }
+
+      const byeCounts = Object.fromEntries(entrantIds.map((id) => [id, 0]));
+      const byes = [];
+      ordered.forEach((round, roundIndex) => {
+        const playing = new Set(round.flat());
+        entrantIds.forEach((id, entrant) => {
+          if (!playing.has(entrant)) {
+            byes.push({ round: roundIndex + 1, entrantId: id });
+            byeCounts[id] += 1;
+          }
+        });
+      });
+      const byeValues = Object.values(byeCounts);
+      const byeMean = byeValues.reduce((sum, value) => sum + value, 0) / byeValues.length;
+      const byeVariance = byeValues.reduce(
+        (sum, value) => sum + ((value - byeMean) ** 2),
+        0
+      );
+      return {
+        rounds: ordered,
+        byes,
+        byeCounts,
+        repeatCount,
+        completedEntrantByes: completedEntrantByes(ordered),
+        byeVariance
+      };
+    }
+
+    // Bounded deterministic attempts: each attempt uses a different seeded
+    // permutation. Attempts stop early once repeat count reaches its lower
+    // bound and completed-entrant byes are at most one; otherwise the best
+    // complete schedule found within the budget is retained. A partial
+    // schedule is never returned.
+    let best = null;
+    const maxAttempts = 16;
+    for (let attempt = 0; attempt < maxAttempts && !budget.exhausted; attempt += 1) {
+      if (!consume()) break;
+      const random = seededRandom(seed + attempt * 7919);
+      const rounds = entrantCount % 2 === 0
+        ? evenEntrantRounds(random)
+        : oddEntrantRounds(random);
+      if (!rounds) continue;
+      if (!consume()) break;
+      const candidate = evaluateRounds(rounds);
+      const objective = [
+        candidate.repeatCount,
+        candidate.rounds.length,
+        candidate.completedEntrantByes,
+        candidate.byeVariance
+      ];
+      if (!best
+          || objective.some((value, index) => value !== best.objective[index])
+            && objective.find((value, index) => value !== best.objective[index])
+              < best.objective[objective.findIndex(
+                (value, index) => value !== best.objective[index]
+              )]) {
+        best = { ...candidate, objective };
+      }
+      if (best.repeatCount === repeatLowerBound
+          && best.rounds.length === roundLowerBound
+          && best.completedEntrantByes <= 1) {
+        break;
+      }
+      // Limit optimisation attempts once a lower-bound-repeat,
+      // lower-bound-round schedule exists; further attempts only improve
+      // bye timing.
+      if (attempt >= 7
+          && best.repeatCount === repeatLowerBound
+          && best.rounds.length === roundLowerBound) {
+        break;
+      }
+    }
+
+    if (!best) {
+      return {
+        status: budget.exhausted ? "budget-exhausted" : "invalid",
+        error: budget.exhausted
+          ? "The fixture search budget was exhausted before a complete schedule was found."
+          : "A valid Fixed-Match League schedule could not be generated.",
+        matches: [],
+        byes: [],
+        searchNodesUsed: budget.used,
+        searchBudget: budget.limit,
+        budgetExhausted: budget.exhausted
+      };
+    }
+
+    const matches = [];
+    best.rounds.forEach((round, roundIndex) => {
+      round.forEach(([left, right]) => {
+        matches.push({
+          id: createId("match"),
+          groupId: "league",
+          leg: 1,
+          round: roundIndex + 1,
+          t1: entrantIds[left],
+          t2: entrantIds[right],
+          games: [],
+          time: "",
+          court: "",
+          courtId: "",
+          status: "scheduled",
+          resultType: null,
+          officialScore: false
+        });
+      });
+    });
+    const validation = validateFixedLeagueSchedule(entrantIds, plan.targetDegrees, matches);
+    if (!validation.valid) {
+      return {
+        status: "invalid",
+        error: validation.errors.join(" "),
+        matches: [],
+        byes: [],
+        searchNodesUsed: budget.used,
+        searchBudget: budget.limit,
+        budgetExhausted: budget.exhausted
+      };
+    }
+    return {
+      status: "ready",
+      entrantIds: entrantIds.slice(),
+      matchesPerEntrant,
+      targetDegrees: { ...plan.targetDegrees },
+      adjustment: plan.adjustment,
+      matches,
+      byes: best.byes,
+      metadata: {
+        seed,
+        fixtureCount: matches.length,
+        rounds: best.rounds.length,
+        repeatCount: best.repeatCount,
+        byeCounts: best.byeCounts,
+        completedEntrantByes: best.completedEntrantByes,
+        repeatLowerBound,
+        roundLowerBound,
+        minimumRematchesProven: best.repeatCount === repeatLowerBound,
+        minimumRoundsProven: best.rounds.length === roundLowerBound,
+        searchNodesUsed: budget.used,
+        searchBudget: budget.limit,
+        budgetExhausted: budget.exhausted
+      }
+    };
+  }
+
+  function scoringPolicyVersion(scoring) {
+    return scoring && scoring.policyVersion === 2 ? 2 : 1;
+  }
+
+  function effectiveMatchPoints(scoring) {
+    if (scoringPolicyVersion(scoring) === 2) return { win: 2, draw: 1, loss: 0 };
+    return {
+      win: scoring?.winPoints ?? 2,
+      draw: scoring?.drawPoints ?? 0,
+      loss: scoring?.lossPoints ?? 0
+    };
+  }
+
+  function relevantLeagueMatches(category, group) {
+    return Object.values(category.matches || {}).filter((match) => {
+      if (group) return match.groupId === group.id;
+      if (isFixedLeagueCategory(category)) return match.groupId === "league";
+      return true;
+    });
+  }
+
+  function headToHeadComparison(category, group, leftId, rightId) {
+    const points = effectiveMatchPoints(category.scoring);
+    const totals = {
+      [leftId]: { matchPoints: 0, rallyFor: 0, rallyAgainst: 0 },
+      [rightId]: { matchPoints: 0, rallyFor: 0, rallyAgainst: 0 }
+    };
+    let directMatches = 0;
+    relevantLeagueMatches(category, group).forEach((match) => {
+      if (!((match.t1 === leftId && match.t2 === rightId)
+          || (match.t1 === rightId && match.t2 === leftId))) return;
+      const result = getMatchResult(match, category.scoring);
+      if (!result.valid || (result.winnerIndex === null && !result.isDraw)) return;
+      directMatches += 1;
+      const first = totals[match.t1];
+      const second = totals[match.t2];
+      first.rallyFor += result.pointsScored[0];
+      first.rallyAgainst += result.pointsScored[1];
+      second.rallyFor += result.pointsScored[1];
+      second.rallyAgainst += result.pointsScored[0];
+      if (result.isDraw) {
+        first.matchPoints += points.draw;
+        second.matchPoints += points.draw;
+      } else if (result.winnerIndex === 0) {
+        first.matchPoints += points.win;
+        second.matchPoints += points.loss;
+      } else {
+        second.matchPoints += points.win;
+        first.matchPoints += points.loss;
+      }
+    });
+    if (!directMatches) return 0;
+    const left = totals[leftId];
+    const right = totals[rightId];
+    return (right.matchPoints - left.matchPoints)
+      || ((right.rallyFor - right.rallyAgainst) - (left.rallyFor - left.rallyAgainst))
+      || (right.rallyFor - left.rallyFor);
+  }
+
+  function rankStandings(category, group, stats) {
+    const scoring = category.scoring || {};
+    if (scoringPolicyVersion(scoring) !== 2) {
+      return stats.sort((left, right) =>
+        compareRankCriteria(left, right, scoring) || left.name.localeCompare(right.name)
+      );
+    }
+    const initiallySorted = stats.sort((left, right) =>
+      (right.matchPoints - left.matchPoints)
+      || (right.pointDifference - left.pointDifference)
+      || left.name.localeCompare(right.name)
+    );
+    const ranked = [];
+    let start = 0;
+    while (start < initiallySorted.length) {
+      let end = start + 1;
+      while (end < initiallySorted.length
+          && initiallySorted[end].matchPoints === initiallySorted[start].matchPoints
+          && initiallySorted[end].pointDifference === initiallySorted[start].pointDifference) {
+        end += 1;
+      }
+      const block = initiallySorted.slice(start, end);
+      if (block.length === 2) {
+        block.sort((left, right) =>
+          headToHeadComparison(category, group, left.id, right.id)
+          || (right.totalPointsScored - left.totalPointsScored)
+          || (right.wins - left.wins)
+          || left.name.localeCompare(right.name)
+        );
+      } else if (block.length > 2) {
+        block.sort((left, right) =>
+          (right.totalPointsScored - left.totalPointsScored)
+          || (right.wins - left.wins)
+          || left.name.localeCompare(right.name)
+        );
+      }
+      ranked.push(...block);
+      start = end;
+    }
+    stats.splice(0, stats.length, ...ranked);
+    return stats;
+  }
+
+  function getTieBlocks(category, group, standings) {
+    const scoring = category.scoring || {};
+    const blocks = [];
+    let start = 0;
+    while (start < standings.length) {
+      let end = start + 1;
+      while (end < standings.length
+          && compareRankCriteria(standings[start], standings[end], scoring) === 0) {
+        end += 1;
+      }
+      if (end - start > 1) {
+        const entries = standings.slice(start, end);
+        const headToHeadDecides = scoringPolicyVersion(scoring) === 2
+          && entries.length === 2
+          && headToHeadComparison(category, group, entries[0].id, entries[1].id) !== 0;
+        if (!headToHeadDecides) blocks.push({ start, end, entries });
+      }
+      start = end;
+    }
+    return blocks;
+  }
+
   function calculateStandings(category, group) {
     const entrants = category.type === "doubles" ? category.teams : category.participants;
-    const entrantIds = group ? group.entrantIds : Object.keys(entrants);
+    const entrantIds = group ? group.entrantIds : entrantIdsForCategory(category);
     const stats = entrantIds
       .filter((id) => entrants[id])
       .map((id) => ({
@@ -294,11 +1139,14 @@ const TournamentModel = (() => {
       }));
     const byId = Object.fromEntries(stats.map((entry) => [entry.id, entry]));
     const scoring = category.scoring || { winPoints: 2, drawPoints: 0, lossPoints: 0 };
+    const matchPoints = effectiveMatchPoints(scoring);
 
     Object.values(category.matches || {}).forEach((match) => {
       const first = byId[match.t1];
       const second = byId[match.t2];
-      if ((group && match.groupId !== group.id) || !first || !second) return;
+      if ((group && match.groupId !== group.id)
+          || (!group && isFixedLeagueCategory(category) && match.groupId !== "league")
+          || !first || !second) return;
       const result = getMatchResult(match, scoring);
       if (!result.valid || result.winnerIndex === null && !result.isDraw) return;
 
@@ -317,18 +1165,18 @@ const TournamentModel = (() => {
       if (result.winnerIndex === 0) {
         first.wins += 1;
         second.losses += 1;
-        first.points += scoring.winPoints;
-        second.points += scoring.lossPoints;
+        first.points += matchPoints.win;
+        second.points += matchPoints.loss;
       } else if (result.winnerIndex === 1) {
         second.wins += 1;
         first.losses += 1;
-        second.points += scoring.winPoints;
-        first.points += scoring.lossPoints;
+        second.points += matchPoints.win;
+        first.points += matchPoints.loss;
       } else {
         first.draws += 1;
         second.draws += 1;
-        first.points += scoring.drawPoints;
-        second.points += scoring.drawPoints;
+        first.points += matchPoints.draw;
+        second.points += matchPoints.draw;
       }
     });
 
@@ -339,31 +1187,60 @@ const TournamentModel = (() => {
       entry.totalPointsScored = entry.pointsFor;
       entry.totalPointsConceded = entry.pointsAgainst;
     });
-    const standings = stats.sort((left, right) =>
-      compareRankCriteria(left, right, scoring) || left.name.localeCompare(right.name)
-    );
+    const standings = rankStandings(category, group, stats);
     return applyTieResolutions(category, group, standings);
   }
 
   function getTieResolutionSignature(category, group) {
     const entrants = category.type === "doubles" ? category.teams : category.participants;
-    const entrantIds = group ? group.entrantIds.slice() : Object.keys(entrants || {});
+    const entrantIds = group ? group.entrantIds.slice() : entrantIdsForCategory(category);
+    if (scoringPolicyVersion(category.scoring) !== 2 && !isFixedLeagueCategory(category)) {
+      const matches = Object.entries(category.matches || {})
+        .filter(([, match]) => !group || match.groupId === group.id)
+        .sort(([leftId], [rightId]) => leftId.localeCompare(rightId))
+        .map(([id, match]) => [
+          id,
+          match.groupId,
+          match.leg,
+          match.t1,
+          match.t2,
+          match.games,
+          Boolean(match.legacySingleGame)
+        ]);
+      return JSON.stringify({
+        scope: group ? group.id : "league",
+        entrantIds: entrantIds.slice().sort(),
+        scoring: category.scoring,
+        matches
+      });
+    }
+    const relevantIds = new Set(entrantIds);
     const matches = Object.entries(category.matches || {})
-      .filter(([, match]) => !group || match.groupId === group.id)
-      .sort(([leftId], [rightId]) => leftId.localeCompare(rightId))
-      .map(([id, match]) => [
-        id,
-        match.groupId,
-        match.leg,
-        match.t1,
-        match.t2,
-        match.games,
-        Boolean(match.legacySingleGame)
-      ]);
+      .filter(([, match]) => (!group || match.groupId === group.id)
+        && (!isFixedLeagueCategory(category) || group || match.groupId === "league")
+        && relevantIds.has(match.t1) && relevantIds.has(match.t2))
+      .map(([id, match]) => {
+        const result = getMatchResult(match, category.scoring);
+        const officialRallyScore = result.valid
+          && (result.winnerIndex !== null || result.isDraw)
+          ? result.pointsScored
+          : [0, 0];
+        return [
+          id,
+          match.t1,
+          match.t2,
+          match.status || null,
+          match.resultType || null,
+          match.officialScore === true,
+          officialRallyScore,
+          Boolean(match.legacySingleGame)
+        ];
+      })
+      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
     return JSON.stringify({
-      scope: group ? group.id : "league",
+      scope: group ? "group" : "league",
       entrantIds: entrantIds.slice().sort(),
-      scoring: category.scoring,
+      policyVersion: 2,
       matches
     });
   }
@@ -386,53 +1263,30 @@ const TournamentModel = (() => {
   }
 
   function applyTieResolutions(category, group, standings) {
-    const scoring = category.scoring || { winPoints: 2, drawPoints: 0, lossPoints: 0 };
-    let start = 0;
-    while (start < standings.length) {
-      let end = start + 1;
-      while (end < standings.length
-          && compareRankCriteria(standings[start], standings[end], scoring) === 0) {
-        end += 1;
-      }
-      if (end - start > 1) {
-        const tiedEntries = standings.slice(start, end);
-        const resolution = getTieResolution(category, group, tiedEntries.map((entry) => entry.id));
-        if (resolution) {
-          const positions = new Map(resolution.order.map((id, index) => [id, index]));
-          tiedEntries.sort((left, right) => positions.get(left.id) - positions.get(right.id));
-          standings.splice(start, tiedEntries.length, ...tiedEntries);
-        }
-      }
-      start = end;
-    }
+    getTieBlocks(category, group, standings).forEach(({ start, entries }) => {
+      const resolution = getTieResolution(category, group, entries.map((entry) => entry.id));
+      if (!resolution) return;
+      const positions = new Map(resolution.order.map((id, index) => [id, index]));
+      const ordered = entries.slice().sort((left, right) =>
+        positions.get(left.id) - positions.get(right.id)
+      );
+      standings.splice(start, entries.length, ...ordered);
+    });
     return standings;
   }
 
   function getStandingsTieGroups(category, group) {
     const standings = calculateStandings(category, group);
-    const scoring = category.scoring || { winPoints: 2, drawPoints: 0, lossPoints: 0 };
-    const ties = [];
-    let start = 0;
-    while (start < standings.length) {
-      let end = start + 1;
-      while (end < standings.length
-          && compareRankCriteria(standings[start], standings[end], scoring) === 0) {
-        end += 1;
-      }
-      if (end - start > 1) {
-        const entries = standings.slice(start, end);
-        const entrantIds = entries.map((entry) => entry.id);
-        const resolution = getTieResolution(category, group, entrantIds);
-        ties.push({
-          entries,
-          entrantIds,
-          order: resolution ? resolution.order.slice() : entrantIds,
-          resolved: Boolean(resolution)
-        });
-      }
-      start = end;
-    }
-    return ties;
+    return getTieBlocks(category, group, standings).map(({ entries }) => {
+      const entrantIds = entries.map((entry) => entry.id);
+      const resolution = getTieResolution(category, group, entrantIds);
+      return {
+        entries,
+        entrantIds,
+        order: resolution ? resolution.order.slice() : entrantIds,
+        resolved: Boolean(resolution)
+      };
+    });
   }
 
   function setManualTieResolution(category, group, order) {
@@ -461,7 +1315,68 @@ const TournamentModel = (() => {
     );
   }
 
+
+  function getFixedLeagueResult(category) {
+    const entrantIds = entrantIdsForCategory(category);
+    const matches = Object.values(category.matches || {})
+      .filter((match) => match.groupId === "league");
+    if (!entrantIds.length || !category.fixedLeague?.generation) {
+      return { status: "not-ready", championId: null };
+    }
+    const validation = validateFixedLeagueSchedule(
+      entrantIds,
+      category.fixedLeague.targetDegrees || {},
+      matches
+    );
+    if (!validation.valid || category.fixtures?.type !== "single-league-fixed-matches") {
+      return { status: "incomplete", championId: null };
+    }
+    const unresolved = matches.filter((match) =>
+      ["scheduled", "in-progress", "suspended"].includes(match.status)
+      || (!match.status && (() => {
+        const result = getMatchResult(match, category.scoring);
+        return !result.valid || (result.winnerIndex === null && !result.isDraw);
+      })())
+    );
+    if (unresolved.length) {
+      return { status: "incomplete", championId: null, unresolvedMatchIds: unresolved.map((match) => match.id) };
+    }
+    const cancelled = matches.filter((match) => match.status === "cancelled");
+    if (cancelled.length && category.fixedLeague.cancelledResolutionConfirmed !== true) {
+      return {
+        status: "cancelled-confirmation-required",
+        championId: null,
+        cancelledMatchIds: cancelled.map((match) => match.id)
+      };
+    }
+    const standings = calculateStandings(category);
+    if (standings.length > 1
+        && getTieBlocks(category, null, standings)
+          .some((block) => block.start === 0)
+        && !isManualTieResolved(category, null, standings[0].id, standings[1].id)) {
+      return { status: "tied", championId: null, standings };
+    }
+    return { status: "complete", championId: standings[0]?.id || null, standings };
+  }
+
+  function getQualificationTie(category, group, qualifierCount) {
+    const standings = calculateStandings(category, group);
+    if (!Number.isInteger(qualifierCount) || qualifierCount < 1
+        || qualifierCount >= standings.length) return null;
+    const block = getTieBlocks(category, group, standings).find(({ start, end }) =>
+      start < qualifierCount && end > qualifierCount
+    );
+    if (!block) return null;
+    const entrantIds = block.entries.map((entry) => entry.id);
+    return {
+      ...block,
+      entrantIds,
+      resolved: Boolean(getTieResolution(category, group, entrantIds))
+    };
+  }
+
   function getLeagueResult(category) {
+    if (isFixedLeagueCategory(category)) return getFixedLeagueResult(category);
     const entrants = category.type === "doubles" ? category.teams : category.participants;
     const groups = Object.values(category.groups || {});
     const matches = Object.values(category.matches || {});
@@ -537,6 +1452,10 @@ const TournamentModel = (() => {
     if (!schedulesComplete) return { status: "incomplete", championId: null };
 
     const allMatchesComplete = matches.every((match) => {
+      if (match.status === "cancelled") {
+        return category.cancelledResolutionConfirmed === true;
+      }
+      if (["scheduled", "in-progress", "suspended"].includes(match.status)) return false;
       const result = getMatchResult(match, category.scoring);
       return result.valid && (result.winnerIndex !== null || result.isDraw);
     });
@@ -551,8 +1470,12 @@ const TournamentModel = (() => {
     return { status: "complete", championId: standings[0].id, standings };
   }
 
-  function defaultTieBreakers() {
+  function legacyTieBreakers() {
     return ["matchPoints", "matchWins", "gameDifference", "pointDifference", "pointsScored"];
+  }
+
+  function defaultTieBreakers() {
+    return ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"];
   }
 
   function compareRankCriteria(left, right, scoring) {
@@ -561,9 +1484,12 @@ const TournamentModel = (() => {
       matchWins: (entry) => entry.wins,
       gameDifference: (entry) => entry.gameDifference,
       pointDifference: (entry) => entry.pointDifference,
-      pointsScored: (entry) => entry.totalPointsScored
+      pointsScored: (entry) => entry.totalPointsScored,
+      // Head-to-head is pairwise and is applied by rankStandings/getTieBlocks.
+      headToHead: () => 0
     };
-    const tieBreakers = scoring.tieBreakers || defaultTieBreakers();
+    const tieBreakers = scoring.tieBreakers
+      || (scoringPolicyVersion(scoring) === 2 ? defaultTieBreakers() : legacyTieBreakers());
     for (const key of tieBreakers) {
       const difference = values[key](right) - values[key](left);
       if (difference) return difference;
@@ -572,9 +1498,85 @@ const TournamentModel = (() => {
   }
 
   function getMatchResult(match, scoring) {
-    return match.legacySingleGame
+    if (!match || typeof match !== "object") return { valid: false, error: "Match is required." };
+    if (match.status !== undefined && match.status !== null) {
+      if (!matchStatuses.includes(match.status)) {
+        return { valid: false, error: "Invalid match status." };
+      }
+      if (match.resultType !== undefined && match.resultType !== null
+          && !matchResultTypes.includes(match.resultType)) {
+        return { valid: false, error: "Invalid match result type." };
+      }
+      const entered = validateMatchGames(match.games || [], scoring);
+      const base = {
+        valid: true,
+        status: match.status,
+        resultType: match.resultType || null,
+        games: entered.valid ? entered.games : [],
+        gamesWon: [0, 0],
+        gameWinners: [],
+        pointsScored: [0, 0],
+        winnerIndex: null,
+        isDraw: false,
+        enteredGamesCount: entered.valid ? entered.enteredGamesCount : 0,
+        lastGameInProgress: entered.valid ? entered.lastGameInProgress : false
+      };
+      if (["scheduled", "in-progress", "suspended"].includes(match.status)) {
+        if (match.resultType && match.resultType !== "no-result") {
+          return { valid: false, error: "An unresolved match cannot have a win or draw result." };
+        }
+        return { ...base, unresolved: true };
+      }
+      if (match.status === "cancelled") {
+        if (match.resultType && match.resultType !== "no-result") {
+          return { valid: false, error: "A cancelled match must have no result." };
+        }
+        return { ...base, resultType: "no-result", cancelled: true, unresolved: false };
+      }
+      if (match.resultType === "draw") {
+        if (match.officialScore === true) {
+          if (!entered.valid || !entered.enteredGamesCount) {
+            return { valid: false, error: "A scored draw requires official rally scores." };
+          }
+          return {
+            ...base,
+            gamesWon: entered.gamesWon,
+            gameWinners: entered.gameWinners,
+            pointsScored: entered.pointsScored,
+            isDraw: true,
+            officialScore: true,
+            unresolved: false
+          };
+        }
+        return { ...base, isDraw: true, officialScore: false, unresolved: false };
+      }
+      if (match.resultType && match.resultType !== "win") {
+        return { valid: false, error: "A completed match must have a win or draw result." };
+      }
+      if (!entered.valid) return entered;
+      if (entered.winnerIndex === null) {
+        return { valid: false, error: "A completed win requires a decided official score." };
+      }
+      return {
+        ...entered,
+        status: "completed",
+        resultType: "win",
+        officialScore: true,
+        unresolved: false
+      };
+    }
+    const legacy = match.legacySingleGame
       ? getLegacySingleGameResult(match, scoring)
       : validateMatchGames(match.games || [], scoring);
+    return {
+      ...legacy,
+      status: legacy.valid && (legacy.winnerIndex !== null || legacy.isDraw)
+        ? "completed"
+        : legacy.enteredGamesCount ? "in-progress" : "scheduled",
+      resultType: legacy.isDraw ? "draw" : legacy.winnerIndex !== null ? "win" : null,
+      officialScore: Boolean(legacy.valid && (legacy.winnerIndex !== null || legacy.isDraw)),
+      unresolved: !(legacy.valid && (legacy.winnerIndex !== null || legacy.isDraw))
+    };
   }
 
   function validateMatchGames(games, scoring) {
@@ -680,12 +1682,23 @@ const TournamentModel = (() => {
       .every((points) => Number.isInteger(points) && points >= 0)) {
       return "Match points must be non-negative whole numbers.";
     }
-    const tieBreakers = scoring.tieBreakers || defaultTieBreakers();
-    const validTieBreakers = new Set(defaultTieBreakers());
-    if (!Array.isArray(tieBreakers) || tieBreakers.length !== validTieBreakers.size
-        || new Set(tieBreakers).size !== validTieBreakers.size
-        || tieBreakers.some((key) => !validTieBreakers.has(key))) {
-      return "Choose each supported tie-break rule exactly once.";
+    if (scoring.policyVersion !== undefined
+        && ![1, 2].includes(scoring.policyVersion)) {
+      return "Unsupported scoring policy version.";
+    }
+    if (scoring.policyVersion === 2
+        && (scoring.winPoints !== 2 || scoring.drawPoints !== 1 || scoring.lossPoints !== 0)) {
+      return "Scoring policy version 2 requires 2 points for a win, 1 for a draw and 0 for a loss.";
+    }
+    const expectedTieBreakers = scoring.policyVersion === 2
+      ? defaultTieBreakers()
+      : legacyTieBreakers();
+    const tieBreakers = scoring.tieBreakers || expectedTieBreakers;
+    if (!Array.isArray(tieBreakers)
+        || JSON.stringify(tieBreakers) !== JSON.stringify(expectedTieBreakers)) {
+      return scoring.policyVersion === 2
+        ? "Scoring policy version 2 uses match points, rally-point difference, head-to-head, total rally points, wins, then manual resolution."
+        : "Choose each supported legacy tie-break rule exactly once in its saved order.";
     }
     return "";
   }
@@ -849,8 +1862,10 @@ const TournamentModel = (() => {
       winningMargin: 2,
       maxPoints: 30,
       winPoints: 2,
-      drawPoints: 0,
-      lossPoints: 0
+      drawPoints: 1,
+      lossPoints: 0,
+      policyVersion: 2,
+      tieBreakers: defaultTieBreakers()
     };
   }
 
@@ -918,6 +1933,10 @@ const TournamentModel = (() => {
 
   return {
     allowedStatuses,
+    categoryFormats,
+    matchStatuses,
+    matchResultTypes,
+    fixedLeagueLimits,
     createId,
     createTournament,
     createCategory,
@@ -930,6 +1949,11 @@ const TournamentModel = (() => {
     generateRoundRobin,
     validatePartialRoundRobinConfiguration,
     generatePartialRoundRobin,
+    isFixedLeagueCategory,
+    entrantIdsForCategory,
+    planFixedLeagueSchedule,
+    generateFixedLeagueSchedule,
+    validateFixedLeagueSchedule,
     validateMatchGames,
     validateScoringConfig,
     compareRankCriteria,
@@ -938,6 +1962,11 @@ const TournamentModel = (() => {
     setManualTieResolution,
     isManualTieResolved,
     getLeagueResult,
+    getFixedLeagueResult,
+    getQualificationTie,
+    scoringPolicyVersion,
+    effectiveMatchPoints,
+    headToHeadComparison,
     getMatchResult,
     generatePlayoffBracket,
     resolvePlayoffParticipant,

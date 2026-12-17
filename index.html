@@ -180,6 +180,18 @@
               <option value="singles">Singles</option>
             </select>
           </label>
+          <label>Tournament format
+            <select id="category-format">
+              <option value="group-round-robin">Group Round-Robin</option>
+              <option value="single-league-fixed-matches">Single League – Fixed Matches</option>
+            </select>
+          </label>
+          <div id="category-fixed-options" hidden>
+            <label>Matches per entrant
+              <input id="category-matches-per-entrant" type="number" min="1" max="32" step="1" value="3">
+            </label>
+            <p class="context-text">One overall league table. Fixtures are generated after entrants are registered.</p>
+          </div>
           <p id="category-error" class="form-error" role="alert"></p>
           <div class="form-actions">
             <button id="save-category" class="primary-btn" type="submit">Save category</button>
@@ -236,7 +248,7 @@
 
     <section id="groups" class="tab-content">
       <div class="card">
-        <h2>Group setup</h2>
+        <h2 id="group-heading">Group setup</h2>
         <p id="group-context" class="context-text">Select a category first.</p>
         <form id="group-config-form" class="entity-form">
           <label>Number of groups
@@ -270,9 +282,31 @@
 
     <section id="fixtures" class="tab-content">
       <div class="card">
-        <h2>Round-robin fixtures</h2>
+        <h2 id="fixture-heading">Round-robin fixtures</h2>
         <p id="fixture-context" class="context-text">Select a category first.</p>
         <form id="fixture-config-form" class="entity-form">
+          <div id="fixed-fixture-options" hidden>
+            <label>Matches per entrant
+              <input id="fixed-matches-per-entrant" type="number" min="1" max="32" step="1" value="3" required>
+            </label>
+            <p id="fixed-feasibility" class="context-text" aria-live="polite"></p>
+            <div id="fixed-adjustment-options" hidden>
+              <label>Adjustment
+                <select id="fixed-adjustment-mode">
+                  <option value="one-fewer">One entrant plays one fewer match</option>
+                  <option value="one-extra">One entrant plays one extra match</option>
+                </select>
+              </label>
+              <label>Adjusted entrant
+                <select id="fixed-adjustment-entrant"></select>
+              </label>
+              <label class="checkbox-row">
+                <input id="fixed-adjustment-confirmed" type="checkbox">
+                I confirm this adjusted match count
+              </label>
+            </div>
+          </div>
+          <div id="traditional-fixture-options">
           <label>Format
             <select id="round-robin-type">
               <option value="single">Single round-robin</option>
@@ -281,6 +315,7 @@
             </select>
           </label>
           <div id="partial-fixture-options" hidden></div>
+          </div>
           <p id="fixture-error" class="form-error" role="alert"></p>
           <button class="primary-btn" type="submit">Generate fixtures</button>
         </form>
@@ -312,8 +347,14 @@
           <label>Tie-break priority 3<select id="tie-breaker-3"></select></label>
           <label>Tie-break priority 4<select id="tie-breaker-4"></select></label>
           <label>Tie-break priority 5<select id="tie-breaker-5"></select></label>
+          <p id="scoring-policy-note" class="context-text"></p>
           <p id="scoring-error" class="form-error" role="alert"></p>
-          <button class="primary-btn" type="submit">Save scoring</button>
+          <div class="form-actions">
+            <button class="primary-btn" type="submit">Save scoring</button>
+            <button id="adopt-scoring-policy" class="secondary-btn" type="button" hidden>
+              Adopt 2/1/0 scoring and universal tie-breakers
+            </button>
+          </div>
         </form>
       </div>
       <div id="league-champion-banner" class="champion-banner" role="status" hidden></div>
@@ -325,7 +366,7 @@
         <h2>Qualification &amp; playoffs</h2>
         <p id="playoff-context" class="context-text">Select a category first.</p>
         <form id="playoff-config-form" class="entity-form">
-          <label>Qualifiers from each group
+          <label><span id="qualifying-positions-label">Qualifiers from each group</span>
             <input id="qualifying-positions" type="number" min="1" step="1" value="2" required>
           </label>
           <label>Playoff format

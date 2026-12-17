@@ -7,6 +7,7 @@ const TournamentCsv = (() => {
     "end_date",
     "category_name",
     "category_type",
+    "category_format",
     "group_name",
     "rank",
     "entrant_1",
@@ -15,6 +16,9 @@ const TournamentCsv = (() => {
     "round",
     "leg",
     "match_status",
+    "result_type",
+    "official_score",
+    "qualified",
     "games",
     "points",
     "played",
@@ -51,11 +55,18 @@ const TournamentCsv = (() => {
     return result.status === "complete" ? result.championId : null;
   }
 
-  function matchStatus(result) {
+  function matchStatus(match, result) {
     if (!result.valid) return "Invalid score";
+    if (match.status) return match.status;
     if (result.winnerIndex !== null) return "Completed";
     if (result.isDraw) return "Draw";
     return result.enteredGamesCount ? "In progress" : "Scheduled";
+  }
+
+  function categoryFormat(category) {
+    return TournamentModel.isFixedLeagueCategory(category)
+      ? "single-league-fixed-matches"
+      : category.format || "group-round-robin";
   }
 
   function matchRow(type, match, firstName, secondName, label, category, groupName = "") {
@@ -64,15 +75,21 @@ const TournamentCsv = (() => {
       record_type: type,
       category_name: category.name,
       category_type: category.type,
+      category_format: categoryFormat(category),
       group_name: groupName,
       entrant_1: firstName,
       entrant_2: secondName,
       match_label: label,
       round: match.round,
       leg: match.leg,
-      match_status: matchStatus(result),
-      games: (match.games || []).map((game) => `${game.s1 ?? ""}-${game.s2 ?? ""}`).join("; "),
-      points: result.valid && result.enteredGamesCount ? result.pointsScored.join("-") : "",
+      match_status: matchStatus(match, result),
+      result_type: result.resultType || "",
+      official_score: match.officialScore === undefined ? "" : String(Boolean(match.officialScore)),
+      games: result.officialScore
+        ? (match.games || []).map((game) => `${game.s1 ?? ""}-${game.s2 ?? ""}`).join("; ")
+        : "",
+      points: result.valid && result.officialScore && result.enteredGamesCount
+        ? result.pointsScored.join("-") : "",
       court: match.court,
       match_time: match.time
     };
@@ -94,6 +111,7 @@ const TournamentCsv = (() => {
         record_type: "category",
         category_name: category.name,
         category_type: category.type,
+        category_format: categoryFormat(category),
         champion: championName
       });
 
@@ -108,19 +126,27 @@ const TournamentCsv = (() => {
           record_type: "entrant",
           category_name: category.name,
           category_type: category.type,
-          group_name: groupByEntrant[entrant.id] || "",
+          category_format: categoryFormat(category),
+          group_name: TournamentModel.isFixedLeagueCategory(category)
+            ? "League" : groupByEntrant[entrant.id] || "",
           entrant_1: entrant.name
         });
       });
-      Object.values(category.groups || {}).forEach((group) => {
+      const qualifierIds = new Set(category.playoffs?.qualifierIds || []);
+      const standingScopes = TournamentModel.isFixedLeagueCategory(category)
+        ? [{ name: "League", group: null }]
+        : Object.values(category.groups || {}).map((group) => ({ name: group.name, group }));
+      standingScopes.forEach(({ name, group }) => {
         TournamentModel.calculateStandings(category, group).forEach((entry, index) => {
           rows.push({
             record_type: "standing",
             category_name: category.name,
             category_type: category.type,
-            group_name: group.name,
+            category_format: categoryFormat(category),
+            group_name: name,
             rank: index + 1,
             entrant_1: entry.name,
+            qualified: qualifierIds.has(entry.id) ? "yes" : "no",
             played: entry.played,
             wins: entry.wins,
             draws: entry.draws,
@@ -145,7 +171,8 @@ const TournamentCsv = (() => {
           entrantNames[match.t2],
           label,
           category,
-          group ? group.name : ""
+          TournamentModel.isFixedLeagueCategory(category)
+            ? "League" : group ? group.name : ""
         ));
       });
       Object.values(category.playoffs?.matches || {}).forEach((match) => {
@@ -238,6 +265,13 @@ const TournamentFixturePdf = (() => {
   }
 
   function groupSections(category) {
+    if (TournamentModel.isFixedLeagueCategory(category)) {
+      return [{
+        id: "league",
+        name: "League",
+        matches: Object.values(category.matches || {})
+      }];
+    }
     const groups = category.groups || {};
     const fixtures = category.fixtures?.groups || {};
     const matchesByGroup = new Map();
@@ -297,13 +331,14 @@ const TournamentFixturePdf = (() => {
     return round === finalRound ? "Final" : `Round ${round}`;
   }
 
-  function columnDefinitions(category, includeCourt, includeTime) {
+  function columnDefinitions(category, includeCourt, includeTime, includeStatus) {
     const columns = [
       { label: "Match No.", weight: 16, className: "match-number" },
       { label: "Round / Stage", weight: 30, className: "stage-cell" },
       { label: category.type === "doubles" ? "Team A" : "Player A", weight: 48, className: "participant-cell" },
       { label: category.type === "doubles" ? "Team B" : "Player B", weight: 48, className: "participant-cell" }
     ];
+    if (includeStatus) columns.push({ label: "Status / Result", weight: 28, className: "status-cell" });
     if (includeCourt) columns.push({ label: "Court", weight: 20, className: "court-cell" });
     if (includeTime) columns.push({ label: "Time", weight: 17, className: "time-cell" });
     const gameCount = Number(category.scoring?.gamesPerMatch);
@@ -316,7 +351,10 @@ const TournamentFixturePdf = (() => {
   }
 
   function renderTable(matches, category, tournament, sequence, includeCourt, includeTime, playoff) {
-    const { columns, gamesPerMatch } = columnDefinitions(category, includeCourt, includeTime);
+    const includeStatus = matches.some((match) => match.status !== undefined);
+    const { columns, gamesPerMatch } = columnDefinitions(
+      category, includeCourt, includeTime, includeStatus
+    );
     const names = entrantNames(category);
     const headers = columns.map((column) => `<th scope="col">${column.label}</th>`).join("");
     const colgroup = columns.map((column) =>
@@ -331,6 +369,13 @@ const TournamentFixturePdf = (() => {
       const stage = stageFor(match, playoff, roundRobinType);
       const court = courtName(tournament, match);
       const time = match.time || "";
+      const result = TournamentModel.getMatchResult(match, category.scoring);
+      const statusText = match.status
+        ? [match.status, result.resultType,
+            result.officialScore && result.enteredGamesCount
+              ? `official ${result.pointsScored.join("-")}` : ""]
+          .filter(Boolean).join(" · ")
+        : "";
       const scoreFields = Array.from({ length: gamesPerMatch }, () =>
         `<td class="score-cell"><span class="score-box"></span><span class="score-separator">–</span><span class="score-box"></span></td>`
       ).join("");
@@ -340,6 +385,7 @@ const TournamentFixturePdf = (() => {
           <td class="stage-cell">${escapeHtml(stage)}</td>
           <td class="participant-cell">${escapeHtml(names[firstId] || "TBD")}</td>
           <td class="participant-cell">${escapeHtml(names[secondId] || "TBD")}</td>
+          ${includeStatus ? `<td class="status-cell">${escapeHtml(statusText)}</td>` : ""}
           ${includeCourt ? `<td class="court-cell">${escapeHtml(court)}</td>` : ""}
           ${includeTime ? `<td class="time-cell">${escapeHtml(time)}</td>` : ""}
           ${scoreFields}
@@ -382,6 +428,20 @@ const TournamentFixturePdf = (() => {
         </section>
       `;
     }).join("");
+    const qualifierIds = new Set(category.playoffs?.qualifierIds || []);
+    const standingsMarkup = TournamentModel.isFixedLeagueCategory(category)
+      ? `<section class="fixture-section"><h3>League standings</h3>
+          <table class="fixture-table standings-table">
+            <thead><tr><th>#</th><th>Entrant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>Match points</th><th>Rally difference</th><th>Rally for</th><th>Rally against</th><th>Qualified</th></tr></thead>
+            <tbody>${TournamentModel.calculateStandings(category).map((entry, index) => `
+              <tr><td>${index + 1}</td><td>${escapeHtml(entry.name)}</td><td>${entry.played}</td>
+              <td>${entry.wins}</td><td>${entry.draws}</td><td>${entry.losses}</td>
+              <td>${entry.matchPoints}</td><td>${entry.pointDifference}</td>
+              <td>${entry.pointsFor}</td><td>${entry.pointsAgainst}</td>
+              <td>${qualifierIds.has(entry.id) ? "Yes" : "No"}</td></tr>
+            `).join("")}</tbody>
+          </table></section>`
+      : "";
     const rounds = Array.from(new Set(playoffList.map((match) => Number(match.round) || 1)));
     const finalRound = Math.max(0, ...rounds);
     const playoffMarkup = playoffList.length
@@ -404,8 +464,10 @@ const TournamentFixturePdf = (() => {
     return `
       <section class="category-section${pageBreak ? " new-page" : ""}" data-category-id="${escapeHtml(category.id || "")}">
         <h2>${escapeHtml(category.name || "Unnamed category")}</h2>
-        <p class="category-meta">${category.type === "doubles" ? "Doubles" : "Singles"} · ${escapeHtml(scoringText)}</p>
-        ${hasFixtures ? `${groupMarkup}${playoffMarkup}` : `<p class="empty-note">No fixtures generated for this category.</p>`}
+        <p class="category-meta">${category.type === "doubles" ? "Doubles" : "Singles"} · ${TournamentModel.isFixedLeagueCategory(category)
+          ? `Single League – Fixed Matches · ${category.fixedLeague?.matchesPerEntrant || ""} matches per entrant · `
+          : "Group Round-Robin · "}${escapeHtml(scoringText)}</p>
+        ${hasFixtures ? `${groupMarkup}${standingsMarkup}${playoffMarkup}` : `<p class="empty-note">No fixtures generated for this category.</p>`}
       </section>
     `;
   }
@@ -453,7 +515,9 @@ const TournamentFixturePdf = (() => {
           .fixture-table th, .fixture-table td { border: 1px solid #777; padding: 2mm 1.5mm; }
           .fixture-table th { background: #e8e8e8; font-size: 8pt; text-align: center; }
           .fixture-table td { height: 13mm; overflow-wrap: anywhere; vertical-align: middle; }
-          .match-number, .stage-cell, .court-cell, .time-cell, .score-cell, .difference-cell { text-align: center; }
+          .match-number, .stage-cell, .court-cell, .time-cell, .score-cell, .difference-cell, .status-cell { text-align: center; }
+          .standings-table td { height: auto; text-align: center; }
+          .standings-table td:nth-child(2) { text-align: left; }
           .match-number { font-weight: bold; }
           .score-box { border-bottom: 1px solid #555; display: inline-block; height: 6mm; vertical-align: middle; width: 38%; }
           .score-separator { display: inline-block; width: 20%; }
