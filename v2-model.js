@@ -2,7 +2,7 @@ const TournamentModel = (() => {
   const allowedStatuses = ["draft", "published", "completed", "archived"];
   const categoryFormats = ["group-round-robin", "single-league-fixed-matches"];
   const matchStatuses = ["scheduled", "in-progress", "suspended", "completed", "cancelled"];
-  const matchResultTypes = ["win", "draw", "no-result"];
+  const matchResultTypes = ["win", "draw", "no-result", "walkover", "retirement", "disqualification"];
   const fixedLeagueLimits = Object.freeze({
     minEntrants: 2,
     maxEntrants: 64,
@@ -31,6 +31,7 @@ const TournamentModel = (() => {
       status: allowedStatuses.includes(input.status) ? input.status : "draft",
       courts: input.courts && typeof input.courts === "object" ? input.courts : {},
       referees: input.referees && typeof input.referees === "object" ? input.referees : {},
+      scheduling: input.scheduling && typeof input.scheduling === "object" ? input.scheduling : { matchDurationMinutes: 30, minRestMinutes: 0, warningsEnabled: true },
       categories: {}
     };
   }
@@ -1552,6 +1553,14 @@ const TournamentModel = (() => {
         }
         return { ...base, isDraw: true, officialScore: false, unresolved: false };
       }
+      if (["walkover","retirement","disqualification"].includes(match.resultType)) {
+        const wi = match.winnerId === match.t1 ? 0 : match.winnerId === match.t2 ? 1 : null;
+        if (wi === null) return { valid: false, error: "Administrative outcome requires a winner who is a match entrant." };
+        const useScore = match.resultType === "retirement" && match.officialScore === true && entered.valid;
+        return { ...base, winnerIndex: wi, officialScore: Boolean(useScore),
+          pointsScored: useScore ? entered.pointsScored : [0,0],
+          gamesWon: useScore ? entered.gamesWon : [0,0], unresolved: false, administrative: true };
+      }
       if (match.resultType && match.resultType !== "win") {
         return { valid: false, error: "A completed match must have a win or draw result." };
       }
@@ -1965,7 +1974,26 @@ const TournamentModel = (() => {
   function createReferee(input={}){const name=String(input.name||"").trim();if(!name)throw new TypeError("Referee name required.");return{id:input.id||createId("referee"),name,playerId:input.playerId||null};}
   function validateRefereeAssignment(tournament,match,assignment){const refs=tournament.referees||{};const ids=[assignment.main,...(assignment.assistants||[])].filter(Boolean);if((assignment.assistants||[]).length>2)return "At most two assistant referees.";if(new Set(ids).size!==ids.length)return "Same person cannot hold multiple referee roles in one match.";for(const id of ids)if(!refs[id])return "Referee does not belong to this tournament.";return null;}
   function autoAssignReferees(tournament,category){const refs=Object.values(tournament.referees||{});const plan=[];let last=null;const matches=Object.values(category.matches||{});for(const m of matches){if(m.referees?.main)continue;const playing=new Set([m.t1,m.t2]);const eligible=refs.filter(r=>!playing.has(r.playerId)&&!(m.time&&matches.some(o=>o!==m&&o.time===m.time&&(o.referees?.main===r.id||o.t1===r.playerId||o.t2===r.playerId))));const pick=eligible.find(r=>r.id!==last)||eligible[0];if(pick){plan.push({matchId:m.id,refereeId:pick.id});last=pick.id;}}return plan;}
+  function schedulingWarnings(tournament, category) {
+    const cfg = tournament.scheduling || {}; if (cfg.warningsEnabled === false) return [];
+    const dur = Number(cfg.matchDurationMinutes) || 30, rest = Number(cfg.minRestMinutes) || 0;
+    const matches = Object.values(category.matches || {}).filter(m => m.time);
+    const warnings = [];
+    const mins = (t) => { const m = String(t).match(/(\d{1,2}):(\d{2})/); return m ? (+m[1])*60+(+m[2]) : null; };
+    const playersOf = (m) => [m.t1, m.t2].flatMap(id => category.teams?.[id]?.playerIds || [id]);
+    for (let i=0;i<matches.length;i++) for (let j=i+1;j<matches.length;j++) {
+      const a=matches[i], b=matches[j], ta=mins(a.time), tb=mins(b.time);
+      if (ta===null||tb===null) continue;
+      const overlap = ta < tb+dur && tb < ta+dur;
+      if (overlap && a.courtId && a.courtId===b.courtId) warnings.push({type:"court",matchIds:[a.id,b.id],message:`Court conflict: matches at ${a.time} and ${b.time} overlap on same court (advisory only).`});
+      const shared = playersOf(a).filter(x=>playersOf(b).includes(x));
+      if (shared.length && overlap) warnings.push({type:"player",matchIds:[a.id,b.id],message:`Player/team overlap at ${a.time}/${b.time} (advisory only).`});
+      else if (shared.length && rest>0) { const gap = Math.abs(tb-ta)-dur; if (gap>=0 && gap<rest) warnings.push({type:"rest",matchIds:[a.id,b.id],message:`Rest period ${gap} min below minimum ${rest} min (advisory only).`}); }
+    }
+    return warnings;
+  }
   return {
+    schedulingWarnings,
     createReferee,validateRefereeAssignment,autoAssignReferees,
     parsePlayerCsv,
     allowedStatuses,
