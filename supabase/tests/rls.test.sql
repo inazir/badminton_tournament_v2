@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(81);
+select plan(82);
 
 create function app_private.permission_default_probe()
 returns boolean
