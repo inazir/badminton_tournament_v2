@@ -1950,7 +1950,7 @@ const TournamentModel = (() => {
     const rows=[]; const errors=[]; const seen=new Set(existingNames.map(n=>String(n).trim().toLowerCase()));
     const lines=String(text||"").split(/\r?\n/).filter(l=>l.trim());
     lines.forEach((line,i)=>{
-      const cells=line.split(",").map(c=>c.trim().replace(/^"|"$/g,""));
+      const cells=[];let cur="",q=false;for(let j=0;j<line.length;j++){const ch=line[j];if(q){if(ch==='"'&&line[j+1]==='"'){cur+='"';j++;}else if(ch==='"')q=false;else cur+=ch;}else if(ch==='"')q=true;else if(ch===","){cells.push(cur.trim());cur="";}else cur+=ch;}cells.push(cur.trim());
       if(i===0 && /player/i.test(cells[0])) return;
       const [player,partner,team]=cells;
       if(!player){errors.push(`Row ${i+1}: player name is required.`);return;}
