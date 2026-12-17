@@ -1454,7 +1454,7 @@ document.getElementById("round-robin-type").addEventListener("change", () => {
     if (category && isFixedLeague(category)) updateFixedFixtureOptions(category);
   }));
 
-document.getElementById("fixture-list").addEventListener("click", (event) => { try {
+document.addEventListener("click", (event) => { try { if(!event.target.closest?.("button[data-match-action]")) return;
   const button = event.target.closest("button[data-match-action]");
   if (!button) return;
   const row = button.closest(".match-editor");
