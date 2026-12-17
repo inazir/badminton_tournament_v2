@@ -8,7 +8,7 @@ const TournamentStorage = ((TournamentModel) => {
   const tournamentStatuses = new Set(["draft", "published", "completed", "archived"]);
   const categoryTypes = new Set(["doubles", "singles"]);
   const roundRobinTypes = new Set(["single", "double", "partial"]);
-  const playoffFormats = new Set(["single-elimination", "semifinal", "quarterfinal", "top-4"]);
+  const playoffFormats = new Set(["single-elimination", "semifinal", "quarterfinal", "top-4", "semifinal-third-place"]);
   const categoryFormats = new Set(["group-round-robin", "single-league-fixed-matches"]);
   const matchStatuses = new Set(["scheduled", "in-progress", "suspended", "completed", "cancelled"]);
   const matchResultTypes = new Set(["win", "draw", "no-result"]);
@@ -334,7 +334,7 @@ const TournamentStorage = ((TournamentModel) => {
         || playoffs.qualifierIds.some((id) => typeof id !== "string" || !hasOwn(entrants, id))) {
       throw new TypeError(`Invalid playoff qualifiers at ${path}.`);
     }
-    const requiredQualifiers = { semifinal: 4, quarterfinal: 8, "top-4": 4 }[playoffs.format];
+    const requiredQualifiers = { semifinal: 4, quarterfinal: 8, "top-4": 4, "semifinal-third-place": 4 }[playoffs.format];
     if (requiredQualifiers !== undefined && playoffs.qualifierIds.length !== requiredQualifiers) {
       throw new TypeError(`Invalid playoff qualifier count at ${path}.`);
     }
