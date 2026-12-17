@@ -214,7 +214,8 @@ async function loadApplicationState() {
 }
 
 async function persistStore(store, successMessage, restoreOnFailure) {
-  if (!storageReady || savingInProgress) return false;
+  if (!storageReady) return false;
+  if (savingInProgress) { setTimeout(() => persistStore(v2Store, successMessage, restoreOnFailure), 600); return false; }
   savingInProgress = true;
   const repository = v2Repository;
   updateStorageStatus(repository === localRepository ? "Saving local tournament data…" : "Saving cloud tournament data…");
@@ -287,7 +288,7 @@ function guardApplicationActions(event) {
       && event.target.closest("#import-backup-file, #import-backup")) return;
   if (event.type === "change" && applicationReady && localRecoveryMode
       && event.target.closest("#import-backup-file")) return;
-  if (applicationReady && storageReady && !savingInProgress && !backupImportInProgress) return;
+  if (applicationReady && storageReady && !backupImportInProgress) return;
   event.preventDefault();
   event.stopImmediatePropagation();
 }
