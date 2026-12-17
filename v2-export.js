@@ -376,9 +376,11 @@ const TournamentFixturePdf = (() => {
               ? `official ${result.pointsScored.join("-")}` : ""]
           .filter(Boolean).join(" · ")
         : "";
-      const scoreFields = Array.from({ length: gamesPerMatch }, () =>
-        `<td class="score-cell"><span class="score-box"></span><span class="score-separator">–</span><span class="score-box"></span></td>`
-      ).join("");
+      const scoreFields = Array.from({ length: gamesPerMatch }, (_, gi) => {
+        const g = (match.games || [])[gi];
+        const has = g && String(g.s1 ?? "") !== "" && String(g.s2 ?? "") !== "" && result.officialScore !== false;
+        return `<td class="score-cell"><span class="score-box">${has ? escapeHtml(g.s1) : ""}</span><span class="score-separator">–</span><span class="score-box">${has ? escapeHtml(g.s2) : ""}</span></td>`;
+      }).join("");
       return `
         <tr class="fixture-row" data-match-id="${escapeHtml(match.id || "")}">
           <td class="match-number">${sequence.value++}</td>
@@ -389,7 +391,7 @@ const TournamentFixturePdf = (() => {
           ${includeCourt ? `<td class="court-cell">${escapeHtml(court)}</td>` : ""}
           ${includeTime ? `<td class="time-cell">${escapeHtml(time)}</td>` : ""}
           ${scoreFields}
-          <td class="difference-cell"><span class="writing-line"></span></td>
+          <td class="difference-cell">${result.enteredGamesCount && result.officialScore ? escapeHtml(String(result.pointsScored[0]-result.pointsScored[1])) : `<span class="writing-line"></span>`}</td>
         </tr>
       `;
     }).join("");
@@ -429,19 +431,20 @@ const TournamentFixturePdf = (() => {
       `;
     }).join("");
     const qualifierIds = new Set(category.playoffs?.qualifierIds || []);
-    const standingsMarkup = TournamentModel.isFixedLeagueCategory(category)
-      ? `<section class="fixture-section"><h3>League standings</h3>
+    const standingsSections = TournamentModel.isFixedLeagueCategory(category)
+      ? [{ name: "League standings", standings: TournamentModel.calculateStandings(category) }]
+      : groups.filter(g => Array.isArray((category.groups||{})[g.id]?.entrantIds)).map(g => ({ name: `${g.name} standings`, standings: TournamentModel.calculateStandings(category, category.groups[g.id]) }));
+    const standingsMarkup = standingsSections.map(sec => `<section class="fixture-section"><h3>${escapeHtml(sec.name)}</h3>
           <table class="fixture-table standings-table">
             <thead><tr><th>#</th><th>Entrant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>Match points</th><th>Rally difference</th><th>Rally for</th><th>Rally against</th><th>Qualified</th></tr></thead>
-            <tbody>${TournamentModel.calculateStandings(category).map((entry, index) => `
+            <tbody>${sec.standings.map((entry, index) => `
               <tr><td>${index + 1}</td><td>${escapeHtml(entry.name)}</td><td>${entry.played}</td>
               <td>${entry.wins}</td><td>${entry.draws}</td><td>${entry.losses}</td>
               <td>${entry.matchPoints}</td><td>${entry.pointDifference}</td>
               <td>${entry.pointsFor}</td><td>${entry.pointsAgainst}</td>
               <td>${qualifierIds.has(entry.id) ? "Yes" : "No"}</td></tr>
             `).join("")}</tbody>
-          </table></section>`
-      : "";
+          </table></section>`).join("");
     const rounds = Array.from(new Set(playoffList.map((match) => Number(match.round) || 1)));
     const finalRound = Math.max(0, ...rounds);
     const playoffMarkup = playoffList.length

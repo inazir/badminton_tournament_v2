@@ -176,7 +176,7 @@ document.getElementById("import-local-cloud").addEventListener("click", async ()
   }
 });
 
-document.addEventListener?.("input",(e)=>{const row=e.target.closest?.(".match-editor");if(!row)return;const key=row.dataset.matchId||row.dataset.playoffMatchId;if(!key)return;const d={};row.querySelectorAll("input,select").forEach(el=>{const k=el.dataset.field||(el.dataset.gameIndex!==undefined?`g${el.dataset.gameIndex}-${el.dataset.gameSide}`:null);if(k)d[k]=el.type==="checkbox"?el.checked:el.value});matchDrafts.set(key,d)});
+document.addEventListener?.("change",captureDraft);document.addEventListener?.("input",captureDraft);function captureDraft(e){const row=e.target.closest?.(".match-editor");if(!row)return;const key=row.dataset.matchId||row.dataset.playoffMatchId;if(!key)return;const d={};row.querySelectorAll("input,select").forEach(el=>{const k=el.dataset.field||(el.dataset.gameIndex!==undefined?`g${el.dataset.gameIndex}-${el.dataset.gameSide}`:null);if(k)d[k]=el.type==="checkbox"?el.checked:el.value});matchDrafts.set(key,d)}
 function restoreMatchDrafts(){document.querySelectorAll(".match-editor").forEach(row=>{const d=matchDrafts.get(row.dataset.matchId||row.dataset.playoffMatchId);if(!d)return;row.querySelectorAll("input,select").forEach(el=>{const k=el.dataset.field||(el.dataset.gameIndex!==undefined?`g${el.dataset.gameIndex}-${el.dataset.gameSide}`:null);if(k in d){if(el.type==="checkbox")el.checked=d[k];else el.value=d[k]}})})}
 function renderApplication() {
   if(!selectedTournamentId) restoreSelection();
@@ -1465,7 +1465,6 @@ document.getElementById("fixture-list").addEventListener("click", (event) => { t
   const errorElement = row.querySelector(".match-error");
 
   if (button.dataset.matchAction === "reschedule") {
-    if (!window.confirm("Reschedule this cancelled match? It will return to scheduled with no result; time and court can then be changed.")) return;
     match.status = "scheduled";
     match.resultType = "no-result";
     match.officialScore = false;
@@ -2506,6 +2505,9 @@ document.getElementById("playoff-config-form").addEventListener("change", update
 
 document.getElementById("playoff-config-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  const _cat = getSelectedCategory();
+  if (_cat && Object.values(_cat.playoffs?.matches || {}).some(m => (m.games || []).length)
+      && !window.confirm("Regenerating playoffs will replace the bracket and discard existing playoff results. Continue?")) return;
   const category = getSelectedCategory();
   const errorElement = document.getElementById("playoff-error");
   if (!category) {
