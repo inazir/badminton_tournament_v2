@@ -565,3 +565,5 @@ Deploy future: static files to badminton.germanysupport.de, production supabase-
 Blocker closure 2026-12-17: fresh DB NOT VERIFIED (no docker/supabase/psql locally; CI would require push, prohibited). Production comparison NOT VERIFIED (connector staging-only, no prod read access). Playwright persistence test is longest UI test (28 players/14 teams) timing out 180s under parallel load on limited CPU; passes isolated/mobile - resource contention, not proven app defect.
 
 Release verification 2026-12-17: CI #18 all green (unit, Playwright 44/44, fresh Supabase migrations+pgTAP) https://github.com/inazir/badminton_tournament_v2/actions/runs/50133385457 snapshot release-verification/ci-snapshot. Production read-only: 13 tables, published_tournaments exists, tournaments.referees missing, no migration history recorded. Production needs 20261217000000/01/02 at deployment (verify earlier manually applied). GO for separately authorized deployment with backup+migrations.
+
+Merged PR #1 to main merge commit cacc0b7 2026-12-17, main CI #25 success. Production not deployed.
