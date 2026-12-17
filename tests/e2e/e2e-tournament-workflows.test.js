@@ -748,13 +748,13 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   await expect(page.locator("#winning-margin")).toHaveValue("2");
   await expect(page.locator("#maximum-points")).toHaveValue("30");
   await expect(page.locator("#win-points")).toHaveValue("2");
-  await expect(page.locator("#draw-points")).toHaveValue("0");
+  await expect(page.locator("#draw-points")).toHaveValue("1");
   await expect(page.locator("#loss-points")).toHaveValue("0");
   await expect(page.locator("#tie-breaker-1")).toHaveValue("matchPoints");
-  await expect(page.locator("#tie-breaker-2")).toHaveValue("matchWins");
-  await expect(page.locator("#tie-breaker-3")).toHaveValue("gameDifference");
-  await expect(page.locator("#tie-breaker-4")).toHaveValue("pointDifference");
-  await expect(page.locator("#tie-breaker-5")).toHaveValue("pointsScored");
+  await expect(page.locator("#tie-breaker-2")).toHaveValue("pointDifference");
+  await expect(page.locator("#tie-breaker-3")).toHaveValue("headToHead");
+  await expect(page.locator("#tie-breaker-4")).toHaveValue("pointsScored");
+  await expect(page.locator("#tie-breaker-5")).toHaveValue("matchWins");
 
   const initialGroupAStandings = [
     { ...emptyStanding(1, teamNames[0]), played: 2, wins: 2, matchPoints: 4, gamesWon: 4, gameDifference: 4, pointsFor: 84, pointsAgainst: 69, pointDifference: 15 },

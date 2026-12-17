@@ -33,7 +33,9 @@ function scorerTournament(tournament, submittedByUid) {
         return {
           id: match.id,
           stage,
-          group: stage === "group" ? category.groups[match.groupId]?.name || "" : "",
+          group: stage === "group"
+            ? (model.isFixedLeagueCategory(category) ? "League" : category.groups[match.groupId]?.name || "")
+            : "",
           title: match.title || "",
           round: match.round,
           leg: match.leg,
@@ -42,6 +44,9 @@ function scorerTournament(tournament, submittedByUid) {
           time: match.time || "",
           court: match.court || "",
           games: match.games,
+          status: match.status || result.status || "scheduled",
+          resultType: match.resultType || result.resultType || null,
+          officialScore: match.officialScore === true,
           scoring,
           complete: isCompleteResult(result),
           submittedByMe: match.scoreSubmittedBy === submittedByUid,
@@ -51,6 +56,7 @@ function scorerTournament(tournament, submittedByUid) {
       return {
         id: category.id,
         name: category.name,
+        format: category.format || "group-round-robin",
         matches: Object.values(category.matches).map((match) => projectMatch(match, "group"))
           .concat(Object.values(playoffMatches).map((match) => projectMatch(match, "playoff")))
       };
@@ -154,6 +160,10 @@ function createScorerService({ database, organizerService, now = () => Date.now(
         return;
       }
       const existingResult = model.getMatchResult(match, scoring);
+      if (["suspended", "cancelled"].includes(match.status)) {
+        failure = "failed-precondition";
+        return;
+      }
       if (isCompleteResult(existingResult)) {
         if (match.scoreSubmittedBy === auth.uid
             && JSON.stringify(match.games) === JSON.stringify(score.games)) {
@@ -171,6 +181,12 @@ function createScorerService({ database, organizerService, now = () => Date.now(
 
       match.games = score.games;
       match.legacySingleGame = false;
+      if (stage === "group" && match.status !== undefined) {
+        match.status = "completed";
+        match.resultType = "win";
+        match.officialScore = true;
+        delete match.retainedPartialScore;
+      }
       match.scoreSubmittedBy = auth.uid;
       match.scoreSubmittedAt = submittedAt;
       try {

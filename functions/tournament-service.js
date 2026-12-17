@@ -20,29 +20,52 @@ function publicTournament(tournament) {
       const championId = finalMatch
         ? model.getPlayoffWinner(category.playoffs, finalMatch)
         : model.getLeagueResult(category).championId;
+      const fixedLeague = model.isFixedLeagueCategory(category);
+      const projectStandings = (group) => model.calculateStandings(category, group)
+        .map((entry, index) => ({
+          rank: index + 1,
+          name: entry.name, played: entry.played, wins: entry.wins, losses: entry.losses,
+          draws: entry.draws, matchPoints: entry.matchPoints,
+          gameDifference: entry.gameDifference, pointDifference: entry.pointDifference,
+          pointsFor: entry.pointsFor, pointsAgainst: entry.pointsAgainst,
+          qualified: Array.isArray(category.playoffs?.qualifierIds)
+            ? category.playoffs.qualifierIds.includes(entry.id)
+            : false
+        }));
+      const overallStandings = fixedLeague ? projectStandings(null) : [];
       return {
         name: category.name,
         type: category.type,
+        format: category.format || "group-round-robin",
         champion: names[championId] || "",
-        groups: Object.values(category.groups).map((group) => ({
-          name: group.name,
-          standings: model.calculateStandings(category, group).map((entry) => ({
-            name: entry.name, played: entry.played, wins: entry.wins, losses: entry.losses,
-            draws: entry.draws, matchPoints: entry.matchPoints,
-            gameDifference: entry.gameDifference, pointDifference: entry.pointDifference
-          }))
-        })),
-        matches: Object.values(category.matches).map((match) => ({
-          stage: "group",
-          group: category.groups[match.groupId]?.name || "",
-          round: match.round,
-          leg: match.leg,
-          first: names[match.t1] || "",
-          second: names[match.t2] || "",
-          time: match.time || "",
-          court: match.court || "",
-          games: match.games.map((game) => ({ first: game.s1, second: game.s2 }))
-        })).concat(playoffMatches.map((match) => ({
+        standings: overallStandings,
+        groups: fixedLeague
+          ? [{ name: "League", standings: overallStandings }]
+          : Object.values(category.groups).map((group) => ({
+            name: group.name,
+            standings: projectStandings(group)
+          })),
+        matches: Object.values(category.matches).map((match) => {
+          const result = model.getMatchResult(match, category.scoring);
+          const official = result.valid && (result.winnerIndex !== null || result.isDraw)
+            && match.officialScore !== false;
+          return {
+            stage: "group",
+            group: fixedLeague ? "League" : category.groups[match.groupId]?.name || "",
+            round: match.round,
+            leg: match.leg,
+            first: names[match.t1] || "",
+            second: names[match.t2] || "",
+            time: match.time || "",
+            court: match.court || "",
+            status: match.status || result.status || "scheduled",
+            resultType: match.resultType || result.resultType || null,
+            officialScore: official,
+            games: official
+              ? match.games.map((game) => ({ first: game.s1, second: game.s2 }))
+              : []
+          };
+        }).concat(playoffMatches.map((match) => ({
           stage: "playoff",
           title: match.title,
           round: match.round,

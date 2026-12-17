@@ -1,44 +1,79 @@
-# Supabase Free setup
+# Supabase setup and verification
 
 ## Status
 
-The frontend now selects Supabase only. Firebase files remain in the repository
-for rollback but are not loaded by `index.html`. The Supabase project URL and
-publishable `anon` key are intentionally blank in `supabase-config.js`.
-Migrations and database tests have not run here. Do not switch production
-traffic until staging verification passes.
+Supabase is the selected cloud persistence platform in source. Firebase files
+remain in the repository for a future disposition decision, but Firebase is
+not loaded by `index.html`.
 
-The migration stores tournament entities in relational tables and rebuilds the
-existing V2 JSON shape inside trusted SQL functions. Scoring rules and less
-structured tournament settings remain JSONB fields. No service-role key belongs
-in frontend code.
+`supabase-config.js` contains non-empty public client configuration: a project
+URL and publishable/anon key. That does **not** prove that the configured
+project is the intended production project, that migrations were applied, or
+that Auth/RLS/Realtime settings match this repository.
 
-## Create and configure project
+The owner reports that Supabase Free and production hosting are used. The
+production project, plan, deployed commit, migration history, Auth settings,
+RLS policies, grants, Realtime publication and backup state have not been
+independently verified.
 
-1. Create a Supabase project on the Free plan. Do not enable billing upgrades,
-   paid compute, custom domains, branching, or Point-in-Time Recovery.
-2. In **Authentication → Providers → Google**, enable Google and add the OAuth
-   client ID and secret from Google Cloud. Keep the secret in Dashboard only.
-3. Add the existing app origin to Google OAuth JavaScript origins and Supabase
-   Auth redirect URLs. Add local development origin while testing.
-4. Copy the project URL and publishable `anon` key from **Project Settings →
-   API** into `supabase-config.js`. These two values are public client
-   configuration. Never use `service_role` or a database password there.
-5. Apply both SQL files in `supabase/migrations/` through the Dashboard SQL
-   Editor or Supabase CLI. Do not point production traffic at the project yet.
+Do not apply migrations to production from this document alone. Verify in an
+isolated local stack or staging project first, compare production metadata
+read-only, take a backup, and obtain separate production approval.
 
-## Bootstrap Primary Owner
+No service-role key or database password belongs in frontend code, chat, or
+the repository.
 
-Sign in once with `iqbalnazirsumon@gmail.com`, then copy that user's Supabase
-UUID from **Authentication → Users**. In the SQL Editor, replace the UUID below
-and run:
+## Migrations
+
+Apply migrations in filename order:
+
+1. `20260120000000_initial.sql`
+2. `20260120000001_backend.sql`
+3. `20261203000000_harden_app_private_exec.sql`
+4. `20261216000000_fix_scorer_request_review.sql`
+5. `20261217000000_fixed_match_league.sql`
+
+The fourth migration was prepared during Phase 1 on 2026-12-16. It fixes
+scorer-request review by mapping client actions `approve`/`reject` to stored
+statuses `approved`/`rejected`, deduplicates tournament IDs and limits an
+approval to 100 tournaments. It has not been applied to production by the
+Phase 1 work. Do not assume the deployed database matches the repository.
+
+The fifth migration was prepared during Phase 2. It makes no table, column or
+RLS change: Fixed-Match League fields already round-trip in JSONB, with league
+matches retaining table stage `group` and match JSON `groupId: "league"`. It
+replaces semantic functions for fixed/policy-v2 validation, status-aware
+standings, safe public projection, league champion calculation and assigned
+scorer submission. It has not been applied to production.
+
+## Create and configure a staging project
+
+1. Create a separate Supabase staging project. Keep it on the Free plan unless
+   a paid plan is explicitly approved.
+2. In **Authentication → Providers → Google**, enable Google using OAuth
+   credentials intended for staging. Keep secrets in the Dashboard only.
+3. Add the staging/local app origins to Google OAuth JavaScript origins and
+   Supabase Auth redirect URLs.
+4. For a staging build, copy that project's URL and publishable/anon key into
+   the staging copy of `supabase-config.js`. These are public client values;
+   never use `service_role` or a database password there.
+5. Apply all migrations in order through the Supabase CLI or Dashboard SQL
+   Editor.
+6. Run the pgTAP suite and the role/device checks below before considering
+   any production change.
+
+## Bootstrap the primary owner
+
+Sign in once with the intended owner Google account, then copy that user's
+Supabase UUID from **Authentication → Users**. In the SQL Editor, replace both
+placeholders and run:
 
 ```sql
 insert into app_private.user_roles(user_id, role)
 select id, 'owner'
 from auth.users
 where id = 'REPLACE-WITH-SUPABASE-USER-UUID'::uuid
-  and lower(email) = 'iqbalnazirsumon@gmail.com'
+  and lower(email) = lower('REPLACE-WITH-OWNER-EMAIL')
   and email_confirmed_at is not null
   and exists (
     select 1 from auth.identities
@@ -47,7 +82,7 @@ where id = 'REPLACE-WITH-SUPABASE-USER-UUID'::uuid
 on conflict (user_id) do nothing;
 ```
 
-Verify one row was inserted:
+Verify the owner row:
 
 ```sql
 select r.user_id, r.role, u.email
@@ -56,66 +91,89 @@ join auth.users u on u.id = r.user_id
 where r.role = 'owner';
 ```
 
-This is a Dashboard-only bootstrap. No public RPC can create an Owner.
-
-## Migrate Firebase data
-
-1. Before switching frontend configuration, sign in to the existing Firebase
-   app as an authorized manager and export a V2 JSON backup.
-2. Configure and test Supabase on a local copy of the static site.
-3. Sign in as the bootstrapped Owner, select cloud storage, and import the V2
-   backup file. The database transaction normalizes the tournament entities.
-4. Compare tournament counts, categories, schedules, games, standings, and
-   playoff results before any production switch.
-5. Keep Firebase project data and the Firebase source files unchanged until
-   migration acceptance and rollback testing finish.
+This is a Dashboard-only bootstrap. No public RPC can create an owner.
 
 ## Local verification
 
 Install the Supabase CLI, start its local stack, then run:
 
-```powershell
+```bash
 supabase start
 supabase test db
+supabase stop --no-backup
 ```
 
-`supabase/tests/rls.test.sql` creates separate Owner, Organizer, Scorer, and
-Visitor identities. It tests protected roles, direct-write denial, invitations,
-revocation events, score validation, normalized score persistence, and public
-reads, champion projection, manual tie order, deleted-tournament assignment
-cleanup, and private-function permissions. It contains 48 assertions.
-Use two independent authenticated clients to verify score conflicts and live
-revocation before production use.
+`supabase/tests/rls.test.sql` plans **82 pgTAP assertions**. It covers private
+schema/function permissions, owner/organizer/scorer/visitor roles, direct-write
+denial, invitations, revocation, scorer-request approval and rejection,
+duplicate tournament IDs in an approval, score validation/persistence,
+full-store save behaviour, public projection privacy, champion/tie projection,
+deleted-tournament cleanup and Fixed-Match League validation/standings/
+projection/champion behaviour.
 
-The incremental private-function migration revokes execution from client roles.
-It also removes PostgreSQL's global default `PUBLIC` execution grant for new
-functions created by `postgres`; grant access explicitly to any new public RPC.
-This assumes migrations run as `postgres`, the current function owner.
-If staging uses another migration owner, change the target role accordingly.
+Diagnostic SQL files live under `supabase/diagnostics/`, outside the
+`supabase test db` path, and are not part of the pgTAP suite.
 
-## Free-plan limits checked 2026-01-20
+GitHub Actions CI is prepared to run `supabase start` and `supabase test db`
+on pushes to `main`, `phase-1/**`, `phase-2/**` and pull requests. CI has not
+verified the Phase 2 branch until GitHub authentication allows it to be pushed.
 
-- Database: 500 MB; Auth: 50,000 monthly active users.
-- Realtime: 2 million messages per month, 200 concurrent connections, and 100
-  messages per second.
-- Egress: 5 GB uncached plus 5 GB cached; Storage: 1 GB.
-- Up to two active Free projects. Projects can pause after one week of
-  inactivity.
-- Free projects have no automatic database backups. Export backups regularly
-  and store them outside Supabase.
+The private-function hardening migration assumes migrations run as the
+`postgres` role/function owner. If staging uses another migration owner,
+review and adjust the default-privilege target role before applying it.
 
-Limits can change. Check [Supabase pricing](https://supabase.com/pricing) and
-[Realtime limits](https://supabase.com/docs/guides/realtime/limits) before
-production. Free tier has no uptime SLA; project pausing can interrupt service.
+## Staging acceptance checks
 
-## Production switch checklist
+Before production approval, verify with separate owner, organizer, scorer and
+visitor Google accounts:
 
-- Run database tests against a Free staging project and confirm all 25 assertions.
-- Test Google login with separate Owner, Organizer, Scorer, and Visitor accounts.
-- Test scorer assignment boundaries, valid and invalid scores, two concurrent
-  score submissions, and revocation while a scorer session stays open.
-- Verify public users cannot read unpublished tournaments or management data.
-- Confirm Realtime synchronization in two browsers and test Firebase backup
-  restore before changing the existing hosting site's scripts.
-- Keep a recent V2 JSON export. Do not delete Firebase or deploy this migration
-  until every check passes.
+- Google sign-in and redirect URLs for the exact staging origin.
+- Anonymous users can read only published projections and cannot read
+  unpublished tournaments, private tables or management data.
+- Organizers cannot manage other organizers.
+- Scorer invitations, requests, approval, rejection, assignment boundaries and
+  revocation while sessions remain open.
+- Valid, invalid, duplicate and concurrent score submissions.
+- Whole-store save conflicts and Realtime updates in two browsers/devices.
+- Offline/reconnect behaviour and the documented pause/reload recovery path.
+- JSON backup export/import and restore into staging.
+- Published projection content and privacy, especially participant names.
+- Fixed-Match League save/load, public overall standings, suspended/cancelled
+  partial-score suppression and assigned-scorer completed-win submission.
+- Migration history, RLS policies, function grants and Realtime publication
+  match the repository.
+
+## Data migration and backups
+
+Before switching any frontend configuration:
+
+1. Export a current V2 JSON backup from the existing application.
+2. Import it into staging, not production.
+3. Compare tournament counts, categories, entrants, groups, fixtures, games,
+   standings, playoffs, courts and times.
+4. Keep Firebase source and data unchanged until migration acceptance and
+   rollback testing finish.
+5. Store backups outside Supabase. Free projects have no automatic database
+   backups according to the limits previously checked for this project;
+   recheck current Supabase documentation before relying on that statement.
+
+## Free-plan cautions
+
+Free-plan limits, inactivity pausing, egress, Realtime quotas and backup
+behaviour can change. Check current Supabase pricing and Realtime limits
+before a tournament. Free tier has no uptime SLA, and project pausing can
+interrupt service.
+
+## Production checklist
+
+Production work requires separate approval after staging passes:
+
+- Identify production host, URL and deployed commit.
+- Compare production migration history, Auth, RLS, grants and Realtime
+  settings read-only against the repository.
+- Confirm a recent external backup and rehearse restore in staging.
+- Apply only reviewed migrations, in order, during an agreed window.
+- Run production smoke tests for owner, organizer, scorer and anonymous
+  access.
+- Record the deployed commit and migration state in `project-state.md`.
+- Keep Firebase until its rollback/archive/removal decision is explicit.
