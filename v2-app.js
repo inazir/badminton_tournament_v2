@@ -1567,10 +1567,10 @@ document.getElementById("fixture-list").addEventListener("click", (event) => { t
     }
   }
   matchDrafts.delete(matchId);
+  saveV2State();
   renderFixtures();
   renderStandings();
   renderPlayoffs();
-  saveV2State();
 } catch (error) { const row=event.target.closest(".match-editor"); const el=row?.querySelector(".match-error"); if(el) el.textContent=`Save failed: ${error.message}`; }
 });
 
@@ -1766,6 +1766,7 @@ function renderStandings() {
   const leagueResult = TournamentModel.getLeagueResult(category);
   const entrants = getCategoryEntrants(category);
   championBanner.hidden = leagueResult.status === "not-ready";
+  const multiGroup = category.format !== "single-league-fixed-matches" && Object.keys(category.groups||{}).length>1;
   const championText = leagueResult.status === "complete"
     ? `League champion: ${entrants.find((entrant) => entrant.id === leagueResult.championId)?.name || "Unknown participant"}`
     : leagueResult.status === "tied" && multiGroup
@@ -1777,7 +1778,6 @@ function renderStandings() {
         : TournamentModel.isFixedLeagueCategory(category)
           ? "League champion pending: resolve every scheduled, in-progress or suspended fixture."
           : "League champion pending: complete every group-stage match.";
-  const multiGroup = category.format !== "single-league-fixed-matches" && Object.keys(category.groups||{}).length>1;
   const leagueTie = multiGroup ? null : leagueResult.standings
     ? TournamentModel.getStandingsTieGroups(category)
       .find((tie) => tie.entrantIds.includes(leagueResult.standings[0].id))
