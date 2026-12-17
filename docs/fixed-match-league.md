@@ -123,6 +123,6 @@ supabase test db
 supabase stop --no-backup
 ```
 
-The pgTAP suite plans 81 assertions. It must be run through Supabase CLI/CI;
+The pgTAP suite plans 82 assertions. It must be run through Supabase CLI/CI;
 a disposable Postgres function check is not a substitute for pgTAP or live
 Auth/RLS/Realtime verification.
