@@ -1230,7 +1230,7 @@ function renderMatchStatusFields(match, category) {
         ${option("disqualification", "Disqualification (DISQ)", resultType)}
       </select>
     </label>
-    <label class="checkbox-row">
+    <label>Admin winner<select data-field="winner-id"><option value="">Select winner</option><option value="${escapeHtml(match.t1)}" ${match.winnerId===match.t1?"selected":""}>${escapeHtml(category.participants?.[match.t1]?.name||category.teams?.[match.t1]?.name||match.t1)}</option><option value="${escapeHtml(match.t2)}" ${match.winnerId===match.t2?"selected":""}>${escapeHtml(category.participants?.[match.t2]?.name||category.teams?.[match.t2]?.name||match.t2)}</option></select></label><label class="checkbox-row">
       <input type="checkbox" data-field="official-score" ${match.officialScore ? "checked" : ""}>
       Official rally score
     </label>

@@ -11,7 +11,7 @@ const TournamentStorage = ((TournamentModel) => {
   const playoffFormats = new Set(["single-elimination", "semifinal", "quarterfinal", "top-4", "semifinal-third-place"]);
   const categoryFormats = new Set(["group-round-robin", "single-league-fixed-matches"]);
   const matchStatuses = new Set(["scheduled", "in-progress", "suspended", "completed", "cancelled"]);
-  const matchResultTypes = new Set(["win", "draw", "no-result"]);
+  const matchResultTypes = new Set(["win", "draw", "no-result", "walkover", "retirement", "disqualification"]);
 
   function isRecord(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
