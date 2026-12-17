@@ -220,6 +220,15 @@
           </div>
         </form>
         <div id="player-list" class="empty-state">Select a category first.</div>
+        <details><summary>Bulk import players (CSV)</summary>
+          <p class="context-text">Singles: <code>player</code> per row. Doubles: <code>player,partner,team</code>. Header row optional.</p>
+          <textarea id="csv-import-text" rows="6" placeholder="player,partner,team&#10;Alice,Ben,Alice + Ben"></textarea>
+          <input id="csv-import-file" type="file" accept=".csv,text/csv">
+          <div class="form-actions"><button id="csv-preview" class="secondary-btn" type="button">Preview import</button>
+          <button id="csv-confirm" class="primary-btn" type="button" disabled>Confirm import</button>
+          <button id="csv-cancel" class="secondary-btn" type="button">Cancel</button></div>
+          <div id="csv-preview-result" role="status"></div>
+        </details>
       </div>
 
       <div id="team-management" class="card" hidden>
@@ -373,6 +382,7 @@
             <select id="playoff-format">
               <option value="single-elimination">Single elimination</option>
               <option value="semifinal">Semifinals (4 qualifiers)</option>
+              <option value="semifinal-third-place">Semifinals + final + third-place (4 qualifiers)</option>
               <option value="quarterfinal">Quarterfinals (8 qualifiers)</option>
               <option value="top-4">Top-four playoff</option>
             </select>

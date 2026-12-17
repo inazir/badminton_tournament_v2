@@ -6,6 +6,9 @@ let applicationReady = false;
 let savingInProgress = false;
 let selectedTournamentId = null;
 let selectedCategoryId = null;
+const matchDrafts = new Map();
+function persistSelection(){try{localStorage.setItem("btm-selection",JSON.stringify({t:selectedTournamentId,c:selectedCategoryId}))}catch(e){}}
+function restoreSelection(){try{const v=JSON.parse(localStorage.getItem("btm-selection")||"null");if(v&&v2Store.tournaments[v.t]){selectedTournamentId=v.t;selectedCategoryId=v2Store.tournaments[v.t].categories[v.c]?v.c:null}}catch(e){}}
 const localRepository = TournamentRepository.createLocalStorageRepository();
 let v2Repository = localRepository;
 let unsubscribeCloud = null;
@@ -172,7 +175,10 @@ document.getElementById("import-local-cloud").addEventListener("click", async ()
   }
 });
 
+document.addEventListener?.("input",(e)=>{const row=e.target.closest?.(".match-editor");if(!row)return;const key=row.dataset.matchId||row.dataset.playoffMatchId;if(!key)return;const d={};row.querySelectorAll("input,select").forEach(el=>{const k=el.dataset.field||(el.dataset.gameIndex!==undefined?`g${el.dataset.gameIndex}-${el.dataset.gameSide}`:null);if(k)d[k]=el.type==="checkbox"?el.checked:el.value});matchDrafts.set(key,d)});
+function restoreMatchDrafts(){document.querySelectorAll(".match-editor").forEach(row=>{const d=matchDrafts.get(row.dataset.matchId||row.dataset.playoffMatchId);if(!d)return;row.querySelectorAll("input,select").forEach(el=>{const k=el.dataset.field||(el.dataset.gameIndex!==undefined?`g${el.dataset.gameIndex}-${el.dataset.gameSide}`:null);if(k in d){if(el.type==="checkbox")el.checked=d[k];else el.value=d[k]}})})}
 function renderApplication() {
+  if(!selectedTournamentId) restoreSelection();
   renderTournaments();
   renderParticipants();
   renderGroups();
@@ -756,7 +762,7 @@ document.getElementById("category-list").addEventListener("click", (event) => {
   if (button.dataset.categoryAction === "edit") {
     openCategoryForm(category);
   } else if (button.dataset.categoryAction === "select") {
-    selectedCategoryId = category.id;
+    selectedCategoryId = category.id; persistSelection();
     renderParticipants();
     renderGroups();
     renderFixtures();
@@ -822,7 +828,7 @@ function renderParticipants() {
 
   context.textContent = `${tournament.name} / ${category.name} (${category.type})`;
   teamManagement.hidden = category.type !== "doubles";
-  const players = Object.values(category.participants);
+  const players = sortedRecords(category.participants);
 
   if (players.length === 0) {
     playerContainer.className = "empty-state";
@@ -843,9 +849,10 @@ function renderParticipants() {
   renderPlayerOptions();
 }
 
+function sortedRecords(records){return Object.values(records||{}).sort((a,b)=>((a.sortOrder??1e9)-(b.sortOrder??1e9))||String(a.name).localeCompare(String(b.name),undefined,{numeric:true})||String(a.id).localeCompare(String(b.id)))}
 function getCategoryEntrants(category) {
   const entries = category.type === "doubles" ? category.teams : category.participants;
-  return Object.values(entries).map((entrant) => ({
+  return sortedRecords(entries).map((entrant) => ({
     id: entrant.id,
     name: entrant.name
   }));
@@ -1138,8 +1145,7 @@ function renderGameScoreRows(match, scoring, firstName, secondName) {
     <div class="game-score-list">
       ${Array.from({ length: scoring.gamesPerMatch }, (_, index) => {
         const game = games[index] || {};
-        const disabled = index > enteredGames
-          || (index === enteredGames && (currentGameInProgress || matchDecided));
+const disabled = false;
         return `
           <div class="game-score-row">
             <span>Game ${index + 1}</span>
@@ -1401,6 +1407,7 @@ function renderFixtures() {
 
   container.className = "";
   container.innerHTML = sections.join("");
+  restoreMatchDrafts();
 }
 
 function renderPartialFixtureOptions(category) {
@@ -1492,7 +1499,7 @@ document.getElementById("fixture-list").addEventListener("click", (event) => {
   // A decided score auto-completes as a win. Draws are never inferred from
   // an equal score: the organizer must explicitly select completed/draw.
   if (statusWorkflow && ["scheduled", "in-progress"].includes(status)
-      && resultType === "no-result" && scoreResult.winnerIndex !== null) {
+      && ["no-result","win"].includes(resultType) && scoreResult.winnerIndex !== null) {
     status = "completed";
     resultType = "win";
     officialScore = true;
@@ -1543,9 +1550,8 @@ document.getElementById("fixture-list").addEventListener("click", (event) => {
   if (statusWorkflow) {
     match.status = status;
     match.resultType = resultType;
-    match.officialScore = status === "completed"
-      ? resultType === "win" || officialScore
-      : false;
+    match.officialScore = status === "cancelled" ? false
+      : status === "completed" ? resultType === "win" || officialScore : officialScore;
     if (scoreResult.enteredGamesCount && !match.officialScore) {
       match.retainedPartialScore = true;
     } else {
@@ -1556,6 +1562,7 @@ document.getElementById("fixture-list").addEventListener("click", (event) => {
       else category.cancelledResolutionConfirmed = false;
     }
   }
+  matchDrafts.delete(matchId);
   renderFixtures();
   renderStandings();
   renderPlayoffs();
@@ -1756,14 +1763,17 @@ function renderStandings() {
   championBanner.hidden = leagueResult.status === "not-ready";
   const championText = leagueResult.status === "complete"
     ? `League champion: ${entrants.find((entrant) => entrant.id === leagueResult.championId)?.name || "Unknown participant"}`
-    : leagueResult.status === "tied"
+    : leagueResult.status === "tied" && multiGroup
+      ? "Group stage complete. The playoff final will determine the champion."
+      : leagueResult.status === "tied"
       ? "League champion undecided: the top standings are tied after all tie-breakers; manual resolution is required."
       : leagueResult.status === "cancelled-confirmation-required"
         ? "Cancelled fixtures remain. Reschedule them, or explicitly confirm they will not be rescheduled before completing the league."
         : TournamentModel.isFixedLeagueCategory(category)
           ? "League champion pending: resolve every scheduled, in-progress or suspended fixture."
           : "League champion pending: complete every group-stage match.";
-  const leagueTie = leagueResult.standings
+  const multiGroup = category.format !== "single-league-fixed-matches" && Object.keys(category.groups||{}).length>1;
+  const leagueTie = multiGroup ? null : leagueResult.standings
     ? TournamentModel.getStandingsTieGroups(category)
       .find((tie) => tie.entrantIds.includes(leagueResult.standings[0].id))
     : null;
@@ -2083,7 +2093,7 @@ function renderPlayoffs() {
   document.getElementById("qualifying-positions-label").textContent = isFixedLeague(category)
     ? "Total qualifiers from league standings" : "Qualifiers from each group";
   document.getElementById("qualifying-positions").value = category.qualification.qualifyingPositions;
-  document.getElementById("playoff-format").value = ["top-4", "semifinal", "quarterfinal"]
+  document.getElementById("playoff-format").value = ["top-4", "semifinal", "semifinal-third-place", "quarterfinal"]
     .includes(category.playoffFormat)
     ? category.playoffFormat
     : "single-elimination";
@@ -2091,7 +2101,8 @@ function renderPlayoffs() {
   const playoffs = category.playoffs;
   if (!playoffs || !playoffs.matches || Object.keys(playoffs.matches).length === 0) {
     container.className = "empty-state";
-    container.textContent = isFixedLeague(category)
+    const allDone = Object.values(category.matches||{}).length>0 && Object.values(category.matches).every(m=>["completed","cancelled"].includes(m.status));
+    container.textContent = allDone ? "Group/league matches complete. Generate playoffs above." : isFixedLeague(category)
       ? "Complete and resolve the league before qualifying entrants."
       : "Complete group matches before qualifying players.";
     championBanner.hidden = true;
@@ -2148,7 +2159,7 @@ function renderPlayoffs() {
 
 function getPlayoffRoundHeading(format, round, finalRound) {
   if (format === "top-4") return `Playoff stage ${round}`;
-  if (format === "semifinal") return round === 1 ? "Semifinals" : "Final";
+  if (format === "semifinal" || format === "semifinal-third-place") return round === 1 ? "Semifinals" : "Final / third-place";
   if (format === "quarterfinal") {
     return round === 1 ? "Quarterfinals" : round === 2 ? "Semifinals" : "Final";
   }
@@ -2727,7 +2738,7 @@ document.getElementById("player-form").addEventListener("submit", (event) => {
   if (id && category.participants[id]) {
     category.participants[id].name = name;
   } else {
-    const player = TournamentModel.createParticipant({ name });
+    const player = TournamentModel.createParticipant({ name, sortOrder: Object.keys(category.participants).length });
     category.participants[player.id] = player;
     if (category.type === "singles") addEntrantToGroups(category, player.id);
   }
@@ -2820,7 +2831,7 @@ function renderTeams() {
   const category = getSelectedCategory();
   const container = document.getElementById("team-list");
   if (!category || category.type !== "doubles") return;
-  const teams = Object.values(category.teams);
+  const teams = sortedRecords(category.teams);
   if (teams.length === 0) {
     container.className = "empty-state";
     container.textContent = "No teams configured yet.";
@@ -2876,7 +2887,7 @@ document.getElementById("team-form").addEventListener("submit", (event) => {
   if (id && category.teams[id]) {
     Object.assign(category.teams[id], { name, playerIds });
   } else {
-    const team = TournamentModel.createTeam({ name, playerIds });
+    const team = TournamentModel.createTeam({ name, playerIds, sortOrder: Object.keys(category.teams).length });
     category.teams[team.id] = team;
     addEntrantToGroups(category, team.id);
   }
@@ -3335,3 +3346,30 @@ document.getElementById("google-sign-out").addEventListener("click", async (even
 });
 
 loadApplicationState().then(initializeSupabaseAuthentication);
+
+let csvImportRows=null;
+document.getElementById("csv-import-file")?.addEventListener("change",async e=>{const f=e.target.files[0];if(f)document.getElementById("csv-import-text").value=await f.text();});
+document.getElementById("csv-preview")?.addEventListener("click",()=>{
+  const category=getSelectedCategory(); const box=document.getElementById("csv-preview-result");
+  if(!category){box.textContent="Select a category first.";return;}
+  const existing=Object.values(category.participants).map(p=>p.name);
+  const result=TournamentModel.parsePlayerCsv(document.getElementById("csv-import-text").value,category.type,existing);
+  csvImportRows=result.errors.length?null:result.rows;
+  document.getElementById("csv-confirm").disabled=!csvImportRows;
+  box.innerHTML=(result.errors.length?result.errors.map(e=>`<p class="form-error">${escapeHtml(e)}</p>`).join(""):"")
+    + result.rows.map(r=>`<p>${escapeHtml(r.player)}${r.partner?" + "+escapeHtml(r.partner):""}${r.team?" ("+escapeHtml(r.team)+")":""}</p>`).join("");
+});
+document.getElementById("csv-cancel")?.addEventListener("click",()=>{csvImportRows=null;document.getElementById("csv-confirm").disabled=true;document.getElementById("csv-preview-result").textContent="Import cancelled; no data changed.";});
+document.getElementById("csv-confirm")?.addEventListener("click",()=>{
+  const category=getSelectedCategory(); if(!category||!csvImportRows)return;
+  csvImportRows.forEach(r=>{
+    const p1=TournamentModel.createParticipant({name:r.player,sortOrder:Object.keys(category.participants).length});
+    category.participants[p1.id]=p1;
+    if(r.partner){const p2=TournamentModel.createParticipant({name:r.partner,sortOrder:Object.keys(category.participants).length});category.participants[p2.id]=p2;
+      const team=TournamentModel.createTeam({name:r.team,playerIds:[p1.id,p2.id],sortOrder:Object.keys(category.teams).length});category.teams[team.id]=team;addEntrantToGroups(category,team.id);}
+    else if(category.type==="singles") addEntrantToGroups(category,p1.id);
+  });
+  csvImportRows=null;document.getElementById("csv-confirm").disabled=true;
+  document.getElementById("csv-preview-result").textContent="Import complete.";
+  renderParticipants();renderGroups();saveV2State();
+});

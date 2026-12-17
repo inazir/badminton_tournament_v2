@@ -87,7 +87,8 @@ const TournamentModel = (() => {
   function createParticipant(input = {}) {
     return {
       id: input.id || createId("player"),
-      name: String(input.name || "").trim()
+      name: String(input.name || "").trim(),
+      ...(Number.isInteger(input.sortOrder)?{sortOrder:input.sortOrder}:{}) 
     };
   }
 
@@ -95,7 +96,8 @@ const TournamentModel = (() => {
     return {
       id: input.id || createId("team"),
       name: String(input.name || "").trim(),
-      playerIds: Array.isArray(input.playerIds) ? input.playerIds.slice(0, 2) : []
+      playerIds: Array.isArray(input.playerIds) ? input.playerIds.slice(0, 2) : [],
+      ...(Number.isInteger(input.sortOrder)?{sortOrder:input.sortOrder}:{})
     };
   }
 
@@ -137,6 +139,7 @@ const TournamentModel = (() => {
     const requiredQualifiers = {
       "top-4": 4,
       semifinal: 4,
+      "semifinal-third-place": 4,
       quarterfinal: 8
     }[format];
     if (requiredQualifiers !== undefined && qualifierCount !== requiredQualifiers) {
@@ -1725,6 +1728,16 @@ const TournamentModel = (() => {
     if (!Array.isArray(qualifierIds) || new Set(qualifierIds).size !== qualifierIds.length) {
       throw new TypeError("Playoff qualifiers must be a list of unique participant IDs.");
     }
+    if (format === "semifinal-third-place") {
+      if (qualifierIds.length !== 4) throw new RangeError("Semifinals with third-place require exactly four qualifiers.");
+      const matches = {
+        SF1: createPlayoffMatch("SF1", 1, "Semifinal 1", qualifierIds[0], qualifierIds[3]),
+        SF2: createPlayoffMatch("SF2", 1, "Semifinal 2", qualifierIds[1], qualifierIds[2]),
+        THIRD: createPlayoffMatch("THIRD", 2, "Third-place match", {sourceMatchId:"SF1",outcome:"loser"}, {sourceMatchId:"SF2",outcome:"loser"}),
+        FINAL: createPlayoffMatch("FINAL", 2, "Final", {sourceMatchId:"SF1",outcome:"winner"}, {sourceMatchId:"SF2",outcome:"winner"})
+      };
+      return { format, qualifierIds: qualifierIds.slice(), scoring: scoring ? {...scoring}:null, matches, championId:null };
+    }
     if (format === "top-4") {
       if (qualifierIds.length !== 4) {
         throw new RangeError("The top-four playoff requires exactly four qualifiers.");
@@ -1739,6 +1752,7 @@ const TournamentModel = (() => {
     }
     const requiredQualifiers = {
       semifinal: 4,
+      "semifinal-third-place": 4,
       quarterfinal: 8
     }[format];
     if (format !== "single-elimination" && requiredQualifiers === undefined) {
@@ -1931,7 +1945,25 @@ const TournamentModel = (() => {
     return conflicts;
   }
 
+
+  function parsePlayerCsv(text, type, existingNames = []) {
+    const rows=[]; const errors=[]; const seen=new Set(existingNames.map(n=>String(n).trim().toLowerCase()));
+    const lines=String(text||"").split(/\r?\n/).filter(l=>l.trim());
+    lines.forEach((line,i)=>{
+      const cells=line.split(",").map(c=>c.trim().replace(/^"|"$/g,""));
+      if(i===0 && /player/i.test(cells[0])) return;
+      const [player,partner,team]=cells;
+      if(!player){errors.push(`Row ${i+1}: player name is required.`);return;}
+      [player,partner].filter(Boolean).forEach(n=>{const k=n.toLowerCase();if(seen.has(k))errors.push(`Row ${i+1}: duplicate player "${n}".`);seen.add(k);});
+      if(type==="doubles" && partner && !team) errors.push(`Row ${i+1}: team name is required when a partner is given.`);
+      if(type==="singles" && (partner||team)) errors.push(`Row ${i+1}: partner/team not allowed for singles.`);
+      rows.push({player,partner:partner||"",team:team||""});
+    });
+    if(!rows.length && !errors.length) errors.push("No player rows found.");
+    return {rows,errors};
+  }
   return {
+    parsePlayerCsv,
     allowedStatuses,
     categoryFormats,
     matchStatuses,
