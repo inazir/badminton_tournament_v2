@@ -4,6 +4,7 @@ let storageReady = false;
 let localRecoveryMode = false;
 let applicationReady = false;
 let savingInProgress = false;
+let saveQueued = false;
 let selectedTournamentId = null;
 let selectedCategoryId = null;
 const matchDrafts = new Map();
@@ -215,7 +216,7 @@ async function loadApplicationState() {
 
 async function persistStore(store, successMessage, restoreOnFailure) {
   if (!storageReady) return false;
-  if (savingInProgress) { setTimeout(() => persistStore(v2Store, successMessage, restoreOnFailure), 600); return false; }
+  if (savingInProgress) { saveQueued = true; return false; }
   savingInProgress = true;
   const repository = v2Repository;
   updateStorageStatus(repository === localRepository ? "Saving local tournament data…" : "Saving cloud tournament data…");
@@ -242,6 +243,7 @@ async function persistStore(store, successMessage, restoreOnFailure) {
       if (pendingCloudRevision !== repository.getRevision()) markCloudStale();
       pendingCloudRevision = null;
     }
+    if (saveQueued) { saveQueued = false; persistStore(v2Store, successMessage, restoreOnFailure); }
   }
 }
 
