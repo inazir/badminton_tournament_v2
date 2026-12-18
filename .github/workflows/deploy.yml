@@ -1,0 +1,19 @@
+name: Deploy
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to VPS
+        uses: appleboy/ssh-action@v1
+        with:
+          host: v3023.1blu.de
+          username: deployer
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 65002
+          script: |
+            cd ~/repos/badminton-tournament-v2
+            git pull
+            docker compose -f compose.prod.yaml up -d --build
