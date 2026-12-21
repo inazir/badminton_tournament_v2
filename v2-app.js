@@ -329,6 +329,7 @@ function renderTournaments() {
         <button class="small-btn" type="button" data-action="select" data-id="${escapeHtml(tournament.id)}">Select</button>
         <button class="small-btn" type="button" data-action="edit" data-id="${escapeHtml(tournament.id)}">Edit</button>
         <button class="small-btn" type="button" data-action="export-fixtures-pdf" data-id="${escapeHtml(tournament.id)}">Save tournament PDF</button>
+        ${tournament.status === "published" ? `<button class="small-btn" type="button" data-action="copy-public-link" data-id="${escapeHtml(tournament.id)}">Copy public link</button>` : ""}
       </div>
     </article>
   `).join("");
@@ -576,6 +577,14 @@ document.getElementById("tournament-list").addEventListener("click", (event) => 
     return;
   }
 
+  if (button.dataset.action === "copy-public-link") {
+    const url = `${location.origin}${location.pathname.replace(/[^/]*$/, "")}public.html?t=${encodeURIComponent(tournament.id)}`;
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(
+      () => { button.textContent = "Public link copied"; },
+      () => window.prompt("Copy the public tournament link:", url));
+    else window.prompt("Copy the public tournament link:", url);
+    return;
+  }
   if (button.dataset.action === "edit") {
     openTournamentForm(tournament);
   } else if (button.dataset.action === "select") {
@@ -2506,7 +2515,7 @@ function renderDashboardMatch(match, firstName, secondName, label, scoring) {
               : "Scheduled";
   const score = result.valid && result.enteredGamesCount
       && (result.winnerIndex !== null || result.isDraw) && match.officialScore !== false
-    ? `Games ${result.gamesWon.join("-")} · Points ${result.pointsScored.join("-")}`
+    ? `Games ${result.gamesWon.join("-")} · ${(match.games || []).filter(g => String(g.s1 ?? "").trim() !== "").map(g => `${g.s1}-${g.s2}`).join(", ")}`
     : "";
   const details = [match.time, match.court].filter(Boolean).join(" · ");
   return `
@@ -3062,7 +3071,7 @@ async function loadScorerWorkspace(user, version = organizerAuthVersion) {
   if (supabaseAuth.currentUser !== user || version !== organizerAuthVersion || organizerRole !== "scorer") return;
   renderScorerWorkspace(data);
   document.getElementById("scorer-status").textContent =
-    `${Object.keys(data.tournaments).length} assigned tournament(s).`;
+    `Signed in as ${user?.email || "scorer"} · ${Object.keys(data.tournaments).length} assigned tournament(s).`;
 }
 
 async function refreshOrganizerAccess(user) {
