@@ -741,7 +741,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   await enterResult("Group A", teamNames[0], teamNames[2], teamNames[0], [15, 19]);
   await enterResult("Group A", teamNames[1], teamNames[2], teamNames[2], [10, 11]);
 
-  await page.click('nav button[data-tab="standings"]');
+  await page.click('nav button[data-tab="settings"]');
   await expect(page.locator("#standings-context")).toContainText(`${tournamentName} / ${categoryName}`);
   await expect(page.locator("#game-points-to-win")).toHaveValue("21");
   await expect(page.locator("#games-per-match")).toHaveValue("3");
@@ -883,7 +883,7 @@ async function createScoringTournament(page, scoringCase, tournamentName) {
   await page.click("#approve-groups");
   await expect(page.locator("#group-approval-status")).toHaveText("Groups approved");
 
-  await page.click('nav button[data-tab="standings"]');
+  await page.click('nav button[data-tab="settings"]');
   await page.fill("#game-points-to-win", String(scoringCase.pointsToWin));
   await page.selectOption("#games-per-match", String(scoringCase.gamesPerMatch));
   await page.fill("#winning-margin", "2");
@@ -1157,7 +1157,7 @@ test("Scoring settings stay isolated between tournaments", async ({ page }) => {
     await page.selectOption("#category-type", "doubles");
     await page.click("#save-category");
     await page.click('button[data-category-action="select"]');
-    await page.click('nav button[data-tab="standings"]');
+    await page.click('nav button[data-tab="settings"]');
     await page.fill("#game-points-to-win", String(scoringCase.pointsToWin));
     await page.selectOption("#games-per-match", String(scoringCase.gamesPerMatch));
     await page.click('#scoring-form button[type="submit"]');
@@ -1235,7 +1235,7 @@ test("Persistence: tournament data, results and standings survive browser reload
   await page.click('button[data-category-action="select"]');
   await expect(page.locator("#participant-context")).toContainText(categoryName);
 
-  await page.click('nav button[data-tab="standings"]');
+  await page.click('nav button[data-tab="settings"]');
   await page.fill("#game-points-to-win", String(scoringCase.pointsToWin));
   await page.selectOption("#games-per-match", String(scoringCase.gamesPerMatch));
   await page.fill("#winning-margin", "2");
@@ -1379,7 +1379,7 @@ test("Persistence: tournament data, results and standings survive browser reload
       );
     }
 
-    await page.click('nav button[data-tab="standings"]');
+    await page.click('nav button[data-tab="settings"]');
     await expect(page.locator("#game-points-to-win")).toHaveValue("15");
     await expect(page.locator("#games-per-match")).toHaveValue("3");
     await expect(page.locator("#winning-margin")).toHaveValue("2");

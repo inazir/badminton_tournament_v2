@@ -1780,6 +1780,7 @@ function renderStandings() {
 
   if (!tournament || !category) {
     context.textContent = "Select a category first.";
+    document.getElementById("settings-context").textContent = "Select a category first.";
     container.className = "empty-state";
     container.textContent = "Select a category to view standings.";
     form.hidden = true;
@@ -1788,6 +1789,8 @@ function renderStandings() {
   }
 
   context.textContent = `${tournament.name} / ${category.name}`;
+  document.getElementById("settings-context").textContent =
+    `Configuring category: ${tournament.name} / ${category.name}`;
   form.hidden = false;
   document.getElementById("game-points-to-win").value = category.scoring.gamePointsToWin;
   document.getElementById("games-per-match").value = category.scoring.gamesPerMatch;
