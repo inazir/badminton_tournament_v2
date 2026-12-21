@@ -47,7 +47,7 @@ function scorerTournament(tournament, submittedByUid) {
           status: match.status || result.status || "scheduled",
           resultType: match.resultType || result.resultType || null,
           officialScore: match.officialScore === true,
-          scoring,
+          scoring: model.scoringForMatch(match, scoring),
           complete: isCompleteResult(result),
           submittedByMe: match.scoreSubmittedBy === submittedByUid,
           submittedAt: match.scoreSubmittedBy === submittedByUid ? match.scoreSubmittedAt || "" : ""
@@ -154,7 +154,7 @@ function createScorerService({ database, organizerService, now = () => Date.now(
       const scoring = stage === "playoff"
         ? category.playoffs.scoring || category.scoring
         : category.scoring;
-      const score = model.validateMatchGames(games, scoring);
+      const score = model.validateMatchGames(games, model.scoringForMatch(match, scoring));
       if (!isCompleteResult(score)) {
         failure = "invalid-argument";
         return;

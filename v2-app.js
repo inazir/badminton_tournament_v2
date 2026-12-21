@@ -285,7 +285,7 @@ function guardApplicationActions(event) {
   if (event.type === "click" && event.target.closest("a[download]")) return;
   if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
-      && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #export-backup")) return;
+      && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #scorer-sign-out, #export-backup")) return;
   if (event.type === "click" && applicationReady && !savingInProgress && localRecoveryMode
       && event.target.closest("#import-backup-file, #import-backup")) return;
   if (event.type === "change" && applicationReady && localRecoveryMode
@@ -329,6 +329,7 @@ function renderTournaments() {
         <button class="small-btn" type="button" data-action="select" data-id="${escapeHtml(tournament.id)}">Select</button>
         <button class="small-btn" type="button" data-action="edit" data-id="${escapeHtml(tournament.id)}">Edit</button>
         <button class="small-btn" type="button" data-action="export-fixtures-pdf" data-id="${escapeHtml(tournament.id)}">Save tournament PDF</button>
+        ${tournament.status === "published" ? `<button class="small-btn" type="button" data-action="copy-public-link" data-id="${escapeHtml(tournament.id)}">Copy public link</button>` : ""}
       </div>
     </article>
   `).join("");
@@ -576,6 +577,14 @@ document.getElementById("tournament-list").addEventListener("click", (event) => 
     return;
   }
 
+  if (button.dataset.action === "copy-public-link") {
+    const url = `${location.origin}${location.pathname.replace(/[^/]*$/, "")}public.html?t=${encodeURIComponent(tournament.id)}`;
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(
+      () => { button.textContent = "Public link copied"; },
+      () => window.prompt("Copy the public tournament link:", url));
+    else window.prompt("Copy the public tournament link:", url);
+    return;
+  }
   if (button.dataset.action === "edit") {
     openTournamentForm(tournament);
   } else if (button.dataset.action === "select") {
@@ -1137,7 +1146,12 @@ document.getElementById("approve-groups").addEventListener("click", () => {
   saveV2State();
 });
 
+function stageLabel(stage) { return { group: "Group Stage", semifinal: "Semifinal", final: "Final", thirdPlace: "Third-place playoff" }[stage] || stage; }
+function formatRulesText(scoring) {
+  return `${scoring.gamesPerMatch === 1 ? "1 game" : `Best of ${scoring.gamesPerMatch}`} · ${scoring.gamePointsToWin} points · margin ${scoring.winningMargin}${scoring.maxPoints ? ` · max ${scoring.maxPoints}` : " · no cap"}`;
+}
 function renderGameScoreRows(match, scoring, firstName, secondName) {
+  scoring = TournamentModel.scoringForMatch(match, scoring);
   const games = Array.isArray(match.games) ? match.games : [];
   const result = TournamentModel.validateMatchGames(games, scoring);
   const enteredGames = result.valid ? result.enteredGamesCount : games.length;
@@ -1145,6 +1159,7 @@ function renderGameScoreRows(match, scoring, firstName, secondName) {
   const matchDecided = result.valid && result.winnerIndex !== null;
 
   return `
+    <p class="context-text stage-rules">${escapeHtml(stageLabel(TournamentModel.stageForMatch(match)))} rules: ${escapeHtml(formatRulesText(scoring))}</p>
     <div class="game-score-list">
       ${Array.from({ length: scoring.gamesPerMatch }, (_, index) => {
         const game = games[index] || {};
@@ -1188,7 +1203,8 @@ function renderMatchSummary(match, scoring, firstName, secondName) {
   `;
 }
 
-function readGameScoreInputs(row, scoring) {
+function readGameScoreInputs(row, scoring, match) {
+  if (match) scoring = TournamentModel.scoringForMatch(match, scoring);
   const games = Array.from({ length: scoring.gamesPerMatch }, (_, index) => ({
     s1: row.querySelector(`[data-game-index="${index}"][data-game-side="1"]`).value.trim(),
     s2: row.querySelector(`[data-game-index="${index}"][data-game-side="2"]`).value.trim()
@@ -1496,7 +1512,7 @@ document.addEventListener("click", (event) => { try { if(!event.target.closest?.
   errorElement.textContent = "Saving match…";
 
   const value = (field) => row.querySelector(`[data-field="${field}"]`)?.value.trim() || "";
-  const scoreResult = readGameScoreInputs(row, category.scoring);
+  const scoreResult = readGameScoreInputs(row, category.scoring, match);
   if (!scoreResult.valid) {
     errorElement.textContent = scoreResult.error;
     return;
@@ -1780,6 +1796,13 @@ function renderStandings() {
   document.getElementById("win-points").value = category.scoring.winPoints;
   document.getElementById("draw-points").value = category.scoring.drawPoints;
   document.getElementById("loss-points").value = category.scoring.lossPoints;
+  TournamentModel.scoringStages.forEach((stage) => {
+    const f = TournamentModel.scoringForStage(category.scoring, stage);
+    document.getElementById(`stage-${stage}-games`).value = [1, 3].includes(f.gamesPerMatch) ? f.gamesPerMatch : 3;
+    document.getElementById(`stage-${stage}-target`).value = f.gamePointsToWin;
+    document.getElementById(`stage-${stage}-margin`).value = Math.max(1, f.winningMargin);
+    document.getElementById(`stage-${stage}-max`).value = f.maxPoints ?? "";
+  });
   const leagueResult = TournamentModel.getLeagueResult(category);
   const entrants = getCategoryEntrants(category);
   championBanner.hidden = leagueResult.status === "not-ready";
@@ -1986,6 +2009,13 @@ document.getElementById("standings").addEventListener("submit", (event) => {
   saveV2State();
 });
 
+
+// Base scoring fields are the group-stage format; keep both views in sync.
+[["game-points-to-win","stage-group-target"],["games-per-match","stage-group-games"],
+ ["winning-margin","stage-group-margin"],["maximum-points","stage-group-max"]].forEach(([a,b])=>{
+  document.getElementById(a)?.addEventListener("input",(e)=>{document.getElementById(b).value=e.target.value;});
+  document.getElementById(b)?.addEventListener("input",(e)=>{document.getElementById(a).value=e.target.value;});
+});
 document.getElementById("scoring-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const category = getSelectedCategory();
@@ -2005,8 +2035,16 @@ document.getElementById("scoring-form").addEventListener("submit", (event) => {
     tieBreakers: Array.from({ length: 5 }, (_, index) =>
       document.getElementById(`tie-breaker-${index + 1}`).value
     ),
-    ...(category.scoring.policyVersion === 2 ? { policyVersion: 2 } : {})
+    ...(category.scoring.policyVersion === 2 ? { policyVersion: 2 } : {}),
+    stageFormats: Object.fromEntries(TournamentModel.scoringStages.map((stage) => [stage, {
+      gamesPerMatch: Number(document.getElementById(`stage-${stage}-games`).value),
+      gamePointsToWin: Number(document.getElementById(`stage-${stage}-target`).value),
+      winningMargin: Number(document.getElementById(`stage-${stage}-margin`).value),
+      maxPoints: document.getElementById(`stage-${stage}-max`).value.trim()
+        ? Number(document.getElementById(`stage-${stage}-max`).value) : null
+    }]))
   };
+  Object.assign(values, values.stageFormats.group);
   if (values.policyVersion === 2) {
     values.winPoints = 2;
     values.drawPoints = 1;
@@ -2021,7 +2059,8 @@ document.getElementById("scoring-form").addEventListener("submit", (event) => {
 
   const oldScoring = category.scoring;
   const gameRulesChanged = ["gamePointsToWin", "gamesPerMatch", "winningMargin", "maxPoints"]
-    .some((key) => oldScoring[key] !== values[key]);
+    .some((key) => oldScoring[key] !== values[key])
+    || JSON.stringify(oldScoring.stageFormats || null) !== JSON.stringify(values.stageFormats);
   const defaultTieBreakers = oldScoring.policyVersion === 2
     ? ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"]
     : ["matchPoints", "matchWins", "gameDifference", "pointDifference", "pointsScored"];
@@ -2167,8 +2206,8 @@ function renderPlayoffs() {
                 <label>Court<select data-field="court">${renderCourtOptions(tournament, match.courtId)}</select></label>
               </div>
               ${courtConflictIds.has(match.id) ? `<p class="form-error">Court scheduling conflict: another match uses this court at an overlapping time.</p>` : ""}
-              ${renderGameScoreRows(match, category.scoring, firstName, secondName)}
-              ${renderMatchSummary(match, category.scoring, firstName, secondName)}
+              ${renderGameScoreRows(match, playoffs.scoring || category.scoring, firstName, secondName)}
+              ${renderMatchSummary(match, playoffs.scoring || category.scoring, firstName, secondName)}
               <button class="small-btn" type="button" data-playoff-action="save">Save match</button>
               <p class="match-error" role="alert"></p>
             ` : ""}
@@ -2476,7 +2515,7 @@ function renderDashboardMatch(match, firstName, secondName, label, scoring) {
               : "Scheduled";
   const score = result.valid && result.enteredGamesCount
       && (result.winnerIndex !== null || result.isDraw) && match.officialScore !== false
-    ? `Games ${result.gamesWon.join("-")} · Points ${result.pointsScored.join("-")}`
+    ? `Games ${result.gamesWon.join("-")} · ${(match.games || []).filter(g => String(g.s1 ?? "").trim() !== "").map(g => `${g.s1}-${g.s2}`).join(", ")}`
     : "";
   const details = [match.time, match.court].filter(Boolean).join(" · ");
   return `
@@ -2691,7 +2730,7 @@ document.getElementById("playoff-list").addEventListener("click", (event) => {
     return;
   }
   const value = (field) => row.querySelector(`[data-field="${field}"]`).value.trim();
-  const scoreResult = readGameScoreInputs(row, category.scoring);
+  const scoreResult = readGameScoreInputs(row, category.scoring, match);
   if (!scoreResult.valid) {
     errorElement.textContent = scoreResult.error;
     return;
@@ -3012,7 +3051,7 @@ function renderScorerWorkspace(data) {
               data-score-stage="${escapeHtml(match.stage)}">
               <h3>${escapeHtml(label || "Match")}: ${escapeHtml(match.first || "TBD")} vs ${escapeHtml(match.second || "TBD")}</h3>
               <p class="context-text">${escapeHtml([match.status, match.time, match.court].filter(Boolean).join(" · "))}</p>
-              ${renderGameScoreRows({ games: match.games }, match.scoring, match.first, match.second)}
+              ${renderGameScoreRows(match, match.scoring, match.first, match.second)}
               ${match.submittedByMe ? `<p class="context-text">Your score submitted ${escapeHtml(match.submittedAt)}.</p>` : ""}
               <p class="match-error" data-scorer-match-error role="alert"></p>
               ${canSubmit ? `<button class="primary-btn" type="submit">Submit completed score</button>`
@@ -3032,7 +3071,7 @@ async function loadScorerWorkspace(user, version = organizerAuthVersion) {
   if (supabaseAuth.currentUser !== user || version !== organizerAuthVersion || organizerRole !== "scorer") return;
   renderScorerWorkspace(data);
   document.getElementById("scorer-status").textContent =
-    `${Object.keys(data.tournaments).length} assigned tournament(s).`;
+    `Signed in as ${user?.email || "scorer"} · ${Object.keys(data.tournaments).length} assigned tournament(s).`;
 }
 
 async function refreshOrganizerAccess(user) {
@@ -3243,7 +3282,7 @@ document.getElementById("scorer-tournaments").addEventListener("submit", async (
     error.textContent = "Assigned match data is unavailable. Reload the page.";
     return;
   }
-  const result = readGameScoreInputs(form, match.scoring);
+  const result = readGameScoreInputs(form, match.scoring, match);
   if (!result.valid || (result.winnerIndex === null && !result.isDraw)) {
     error.textContent = result.error || "Enter a complete match result.";
     return;
@@ -3358,17 +3397,22 @@ document.getElementById("google-sign-in").addEventListener("click", async (event
   }
 });
 
-document.getElementById("google-sign-out").addEventListener("click", async (event) => {
+async function handleSignOut(event) {
   const button = event.currentTarget;
   button.disabled = true;
   try {
     await supabaseAuth.signOut();
   } catch (error) {
-    document.getElementById("auth-error").textContent = `Sign-out failed: ${error.message}`;
+    const message = `Sign-out failed: ${error.message}`;
+    document.getElementById("auth-error").textContent = message;
+    document.getElementById("scorer-error").textContent = message;
   } finally {
     button.disabled = false;
   }
-});
+}
+
+document.getElementById("google-sign-out").addEventListener("click", handleSignOut);
+document.getElementById("scorer-sign-out").addEventListener("click", handleSignOut);
 
 loadApplicationState().then(initializeSupabaseAuthentication);
 

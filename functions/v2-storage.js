@@ -145,7 +145,7 @@ const TournamentStorage = ((TournamentModel) => {
       }
     });
     if (match.legacySingleGame !== true) {
-      const result = TournamentModel.validateMatchGames(match.games, scoring);
+      const result = TournamentModel.validateMatchGames(match.games, TournamentModel.scoringForMatch(match, scoring));
       if (!result.valid) throw new TypeError(`Invalid score at ${path}: ${result.error}`);
     } else if (match.games.length !== 1
         || !TournamentModel.getMatchResult(match, scoring).valid) {

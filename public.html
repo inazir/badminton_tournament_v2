@@ -22,7 +22,7 @@ async function load(){
    <section class="card"><h2>${esc(c.name)}</h2>
    ${(c.groups||[]).map(g=>`<h3>${esc(g.name)} standings</h3><table><thead><tr><th>#</th><th>Entrant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>MP</th><th>PF</th><th>PA</th><th>PD</th></tr></thead>
    <tbody>${(g.standings||[]).map(s=>`<tr><td>${esc(s.rank)}</td><td>${esc(s.name)}</td><td>${esc(s.played)}</td><td>${esc(s.wins)}</td><td>${esc(s.draws)}</td><td>${esc(s.losses)}</td><td>${esc(s.matchPoints)}</td><td>${esc(s.pointsFor)}</td><td>${esc(s.pointsAgainst)}</td><td>${esc(s.pointDifference)}</td></tr>`).join("")}</tbody></table>`).join("")}
-   <h3>Fixtures</h3><ul>${(c.matches||[]).map(m=>`<li>${esc(m.first||"")} vs ${esc(m.second||"")} — ${esc(m.status||"")} ${esc(m.resultType||"")} ${esc((m.games||[]).map(g=>`${g.first}-${g.second}`).join(", "))} ${m.time?`· proposed ${esc(m.time)}`:""} ${m.court?`· ${esc(m.court)}`:""}</li>`).join("")}</ul>
+   <h3>Fixtures</h3><ul>${(c.matches||[]).map(m=>`<li>${esc(m.first||"")} vs ${esc(m.second||"")} — ${esc(m.stageLabel||m.stage||"")} ${esc(m.status||"")} ${esc(m.resultType||"")} ${esc((m.games||[]).map(g=>`${g.first}-${g.second}`).join(", "))} ${m.time?`· proposed ${esc(m.time)}`:""} ${m.court?`· ${esc(m.court)}`:""}</li>`).join("")}</ul>
    ${c.champion?`<p><strong>Champion: ${esc(c.champion)}</strong></p>`:""}
    </section>`).join("");
  }catch(e){/* keep existing content on transient error */}
