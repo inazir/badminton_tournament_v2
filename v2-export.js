@@ -349,8 +349,9 @@ const TournamentFixturePdf = (() => {
     if (includeStatus) columns.push({ label: "Status / Result", weight: 28, className: "status-cell" });
     if (includeCourt) columns.push({ label: "Court", weight: 20, className: "court-cell" });
     if (includeTime) columns.push({ label: "Time", weight: 17, className: "time-cell" });
-    const gameCount = Number(category.scoring?.gamesPerMatch);
-    const gamesPerMatch = Number.isInteger(gameCount) && gameCount > 0 ? gameCount : 0;
+    const stageCounts = TournamentModel.scoringStages.map((stage) =>
+      Number(TournamentModel.scoringForStage(category.scoring || {}, stage)?.gamesPerMatch) || 0);
+    const gamesPerMatch = Math.max(0, ...stageCounts);
     for (let index = 0; index < gamesPerMatch; index += 1) {
       columns.push({ label: `Game ${index + 1}`, weight: 17, className: "score-cell" });
     }
@@ -423,7 +424,12 @@ const TournamentFixturePdf = (() => {
     const scoring = category.scoring || {};
     const gameCount = Number(scoring.gamesPerMatch);
     const pointsToWin = Number(scoring.gamePointsToWin);
-    const scoringText = Number.isInteger(gameCount) && gameCount > 0
+    const scoringText = scoring.stageFormats
+      ? TournamentModel.scoringStages.map((stage) => {
+          const f = TournamentModel.scoringForStage(scoring, stage);
+          return `${stage}: ${f.gamesPerMatch === 1 ? "1 game" : "best of 3"}, ${f.gamePointsToWin} pts, margin ${f.winningMargin}, max ${f.maxPoints ?? "none"}`;
+        }).join(" · ")
+      : Number.isInteger(gameCount) && gameCount > 0
       ? `${gameCount} ${gameCount === 1 ? "game" : "games"} per match${Number.isInteger(pointsToWin) && pointsToWin > 0 ? `, ${pointsToWin} points to win` : ""}`
       : "Scoring not configured";
     const groupMarkup = groups.map((group) => {
