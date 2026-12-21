@@ -678,3 +678,14 @@ test("role controls expose scorer management only to organizers and clear on sig
   assert.equal(elements["organizer-management"].hidden, true);
   assert.equal(listCalls, 1);
 });
+
+test("scorer workspace exposes a visible sign-out button wired to Supabase signOut", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  const portal = html.slice(html.indexOf('id="scorer-portal"'), html.indexOf('id="dashboard"'));
+  assert.match(portal, /id="scorer-status"/);
+  assert.match(portal, /<button id="scorer-sign-out"[^>]*>Sign out<\/button>/);
+  assert.ok(!/id="scorer-sign-out"[^>]*hidden/.test(portal));
+  const source = fs.readFileSync(path.join(__dirname, "..", "v2-app.js"), "utf8");
+  assert.match(source, /document\.getElementById\("scorer-sign-out"\)\.addEventListener\("click", handleSignOut\)/);
+  assert.match(source, /async function handleSignOut\(event\) \{[\s\S]*?await supabaseAuth\.signOut\(\);/);
+});

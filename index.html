@@ -33,6 +33,7 @@
       <div class="card">
         <h2>Scorer workspace</h2>
         <p id="scorer-status" class="context-text" role="status"></p>
+        <button id="scorer-sign-out" class="secondary-btn" type="button">Sign out</button>
         <button id="request-scorer-access" class="primary-btn" type="button" hidden>Request scorer access</button>
         <p id="scorer-error" class="form-error" role="alert"></p>
         <div id="scorer-tournaments"></div>
@@ -353,6 +354,33 @@
           </label>
           <label>Winning margin<input id="winning-margin" type="number" min="0" step="1" required></label>
           <label>Maximum points (optional)<input id="maximum-points" type="number" min="1" step="1" placeholder="No cap"></label>
+          <fieldset><legend>Stage match formats</legend>
+          <p class="context-text">Each stage: games, target points, winning margin, maximum points. Group format also sets the base rules above.</p>
+          <div class="stage-format" data-stage-format="group"><strong>Group Stage</strong>
+            <label>Games<select id="stage-group-games"><option value="1">1 game</option><option value="3">Best of 3</option></select></label>
+            <label>Target points<input id="stage-group-target" type="number" min="1" step="1" required></label>
+            <label>Winning margin<input id="stage-group-margin" type="number" min="1" step="1" required></label>
+            <label>Maximum points<input id="stage-group-max" type="number" min="1" step="1" placeholder="No cap"></label>
+          </div>
+          <div class="stage-format" data-stage-format="semifinal"><strong>Semifinals</strong>
+            <label>Games<select id="stage-semifinal-games"><option value="1">1 game</option><option value="3">Best of 3</option></select></label>
+            <label>Target points<input id="stage-semifinal-target" type="number" min="1" step="1" required></label>
+            <label>Winning margin<input id="stage-semifinal-margin" type="number" min="1" step="1" required></label>
+            <label>Maximum points<input id="stage-semifinal-max" type="number" min="1" step="1" placeholder="No cap"></label>
+          </div>
+          <div class="stage-format" data-stage-format="final"><strong>Final</strong>
+            <label>Games<select id="stage-final-games"><option value="1">1 game</option><option value="3">Best of 3</option></select></label>
+            <label>Target points<input id="stage-final-target" type="number" min="1" step="1" required></label>
+            <label>Winning margin<input id="stage-final-margin" type="number" min="1" step="1" required></label>
+            <label>Maximum points<input id="stage-final-max" type="number" min="1" step="1" placeholder="No cap"></label>
+          </div>
+          <div class="stage-format" data-stage-format="thirdPlace"><strong>Third-place playoff</strong>
+            <label>Games<select id="stage-thirdPlace-games"><option value="1">1 game</option><option value="3">Best of 3</option></select></label>
+            <label>Target points<input id="stage-thirdPlace-target" type="number" min="1" step="1" required></label>
+            <label>Winning margin<input id="stage-thirdPlace-margin" type="number" min="1" step="1" required></label>
+            <label>Maximum points<input id="stage-thirdPlace-max" type="number" min="1" step="1" placeholder="No cap"></label>
+          </div>
+          </fieldset>
           <label>Points for a win<input id="win-points" type="number" min="0" step="1" required></label>
           <label>Points for a draw<input id="draw-points" type="number" min="0" step="1" required></label>
           <label>Points for a loss<input id="loss-points" type="number" min="0" step="1" required></label>

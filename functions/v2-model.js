@@ -996,6 +996,73 @@ const TournamentModel = (() => {
     };
   }
 
+
+  const scoringStages = ["group", "semifinal", "final", "thirdPlace"];
+  function defaultStageFormats() {
+    const format = () => ({ gamesPerMatch: 3, gamePointsToWin: 21, winningMargin: 2, maxPoints: 30 });
+    return { group: format(), semifinal: format(), final: format(), thirdPlace: format() };
+  }
+  function cloneScoring(scoring) {
+    if (!scoring) return scoring;
+    const copy = { ...scoring };
+    if (scoring.tieBreakers) copy.tieBreakers = scoring.tieBreakers.slice();
+    if (scoring.stageFormats) {
+      copy.stageFormats = {};
+      Object.entries(scoring.stageFormats).forEach(([k, v]) => { copy.stageFormats[k] = v ? { ...v } : v; });
+    }
+    return copy;
+  }
+  // Stage of a match: explicit field wins; playoff ids/titles derive it for
+  // brackets created before stage fields existed; everything else is group.
+  function stageForMatch(match) {
+    if (!match) return "group";
+    if (scoringStages.includes(match.stage)) return match.stage;
+    const id = String(match.id || "");
+    const title = String(match.title || "");
+    if (id === "THIRD" || /third[- ]place/i.test(title)) return "thirdPlace";
+    if (id === "FINAL" || title === "Final") return "final";
+    if (/^SF\d+$/.test(id) || /^Semifinal/i.test(title)) return "semifinal";
+    if (/^R\d+M\d+$/.test(id) || ["Q1", "Q2", "EL"].includes(id)) return "semifinal";
+    return "group";
+  }
+  // Effective scoring for a stage. Categories without stageFormats (all
+  // existing tournaments) keep their saved base rules for every stage.
+  function scoringForStage(scoring, stage) {
+    if (!scoring || !scoring.stageFormats) return scoring;
+    const format = scoring.stageFormats[stage] || scoring.stageFormats.group;
+    if (!format) return scoring;
+    const { stageFormats, ...rest } = scoring;
+    return { ...rest, gamesPerMatch: format.gamesPerMatch,
+      gamePointsToWin: format.gamePointsToWin, winningMargin: format.winningMargin,
+      maxPoints: format.maxPoints === undefined ? null : format.maxPoints };
+  }
+  function scoringForMatch(match, scoring) {
+    return scoringForStage(scoring, stageForMatch(match));
+  }
+  // Generic game classification. A terminal score is only valid if the
+  // previous rally state was not already terminal (reachable score), which
+  // rejects e.g. 21-21 / 22-20 at margin 1 cap 21 and 23-20 / 30-30 at
+  // margin 2 cap 30 without special cases.
+  function classifyGameScore(score1, score2, scoring) {
+    const target = scoring.gamePointsToWin, margin = scoring.winningMargin;
+    const max = scoring.maxPoints;
+    const hi = Math.max(score1, score2), lo = Math.min(score1, score2);
+    const diff = hi - lo;
+    if (max !== null && max !== undefined && hi > max) return { state: "invalid", error: `Game scores cannot exceed the ${max}-point cap.` };
+    const terminal = (h, d) => d > 0 && h >= target && (d >= margin || (max !== null && max !== undefined && h === max));
+    if (max !== null && max !== undefined && hi === max && diff === 0) {
+      return { state: "invalid", error: "A game cannot end tied at the maximum-point cap." };
+    }
+    if (lo >= target && margin === 1) {
+      return { state: "invalid", error: `Score ${score1}-${score2} is impossible: the game would already have ended earlier under these rules.` };
+    }
+    if (!terminal(hi, diff)) return { state: "in-progress", winner: null };
+    if (terminal(hi - 1, diff - 1)) {
+      return { state: "invalid", error: `Score ${score1}-${score2} is impossible: the game would already have ended earlier under these rules.` };
+    }
+    return { state: "complete", winner: score1 > score2 ? 0 : 1 };
+  }
+
   function scoringPolicyVersion(scoring) {
     return scoring && scoring.policyVersion === 2 ? 2 : 1;
   }
@@ -1502,6 +1569,7 @@ const TournamentModel = (() => {
 
   function getMatchResult(match, scoring) {
     if (!match || typeof match !== "object") return { valid: false, error: "Match is required." };
+    scoring = scoringForMatch(match, scoring);
     if (match.status !== undefined && match.status !== null) {
       if (!matchStatuses.includes(match.status)) {
         return { valid: false, error: "Invalid match status." };
@@ -1590,8 +1658,10 @@ const TournamentModel = (() => {
     };
   }
 
-  function validateMatchGames(games, scoring) {
+  function validateMatchGames(games, scoring, stage) {
     const configError = validateScoringConfig(scoring);
+    if (!configError && stage) scoring = scoringForStage(scoring, stage);
+    else if (!configError && scoring && scoring.stageFormats) scoring = scoringForStage(scoring, "group");
     if (configError) return { valid: false, error: configError };
     if (!Array.isArray(games) || games.length > scoring.gamesPerMatch) {
       return { valid: false, error: "The number of game scores exceeds the configured match format." };
@@ -1636,17 +1706,9 @@ const TournamentModel = (() => {
       normalizedGames.push({ s1: String(score1), s2: String(score2) });
       pointsScored[0] += score1;
       pointsScored[1] += score2;
-      const difference = Math.abs(score1 - score2);
-      let gameWinner = null;
-      if (difference > 0 && Math.max(score1, score2) >= scoring.gamePointsToWin
-          && difference >= scoring.winningMargin) {
-        gameWinner = score1 > score2 ? 0 : 1;
-      } else if (scoring.maxPoints !== null && Math.max(score1, score2) === scoring.maxPoints) {
-        if (difference === 0) {
-          return { valid: false, error: "A game cannot end tied at the maximum-point cap." };
-        }
-        gameWinner = score1 > score2 ? 0 : 1;
-      }
+      const classified = classifyGameScore(score1, score2, scoring);
+      if (classified.state === "invalid") return { valid: false, error: classified.error };
+      const gameWinner = classified.winner;
 
       if (gameWinner === null) {
         gameWinners.push(null);
@@ -1711,6 +1773,25 @@ const TournamentModel = (() => {
         ? "Scoring policy version 2 uses match points, rally-point difference, head-to-head, total rally points, wins, then manual resolution."
         : "Choose each supported legacy tie-break rule exactly once in its saved order.";
     }
+    if (scoring.stageFormats !== undefined) {
+      if (!scoring.stageFormats || typeof scoring.stageFormats !== "object" || Array.isArray(scoring.stageFormats)) {
+        return "Stage scoring formats must be an object.";
+      }
+      for (const stage of scoringStages) {
+        const f = scoring.stageFormats[stage];
+        if (f === undefined) continue;
+        if (!f || typeof f !== "object" || Array.isArray(f)) return `Invalid ${stage} scoring format.`;
+        if (![1, 3].includes(f.gamesPerMatch)) return `${stage} games must be 1 game or best of 3.`;
+        if (!Number.isInteger(f.gamePointsToWin) || f.gamePointsToWin < 1) return `${stage} target points must be a positive whole number.`;
+        if (!Number.isInteger(f.winningMargin) || f.winningMargin < 1 || f.winningMargin > f.gamePointsToWin) return `${stage} winning margin must be between 1 and the target points.`;
+        if (f.maxPoints !== null && f.maxPoints !== undefined
+            && (!Number.isInteger(f.maxPoints) || f.maxPoints < f.gamePointsToWin)) {
+          return `${stage} maximum points must be blank or at least the target points.`;
+        }
+      }
+      const unknown = Object.keys(scoring.stageFormats).filter((k) => !scoringStages.includes(k));
+      if (unknown.length) return `Unknown scoring stage: ${unknown[0]}.`;
+    }
     return "";
   }
 
@@ -1744,7 +1825,7 @@ const TournamentModel = (() => {
         THIRD: createPlayoffMatch("THIRD", 2, "Third-place match", {sourceMatchId:"SF1",outcome:"loser"}, {sourceMatchId:"SF2",outcome:"loser"}),
         FINAL: createPlayoffMatch("FINAL", 2, "Final", {sourceMatchId:"SF1",outcome:"winner"}, {sourceMatchId:"SF2",outcome:"winner"})
       };
-      return { format, qualifierIds: qualifierIds.slice(), scoring: scoring ? {...scoring}:null, matches, championId:null };
+      return { format, qualifierIds: qualifierIds.slice(), scoring: scoring ? cloneScoring(scoring):null, matches, championId:null };
     }
     if (format === "top-4") {
       if (qualifierIds.length !== 4) {
@@ -1756,7 +1837,7 @@ const TournamentModel = (() => {
         Q2: createPlayoffMatch("Q2", 2, "Qualifier 2", { sourceMatchId: "Q1", outcome: "loser" }, { sourceMatchId: "EL", outcome: "winner" }),
         FINAL: createPlayoffMatch("FINAL", 3, "Final", { sourceMatchId: "Q1", outcome: "winner" }, { sourceMatchId: "Q2", outcome: "winner" })
       };
-      return { format, qualifierIds: qualifierIds.slice(), scoring: scoring ? { ...scoring } : null, matches, championId: null };
+      return { format, qualifierIds: qualifierIds.slice(), scoring: scoring ? cloneScoring(scoring) : null, matches, championId: null };
     }
     const requiredQualifiers = {
       semifinal: 4,
@@ -1810,11 +1891,13 @@ const TournamentModel = (() => {
       slots.splice(0, slots.length, ...currentRoundIds.map((id) => ({ sourceMatchId: id, outcome: "winner" })));
       roundNumber += 1;
     }
-    return { format, qualifierIds: qualifierIds.slice(), scoring: scoring ? { ...scoring } : null, matches, championId: null };
+    return { format, qualifierIds: qualifierIds.slice(), scoring: scoring ? cloneScoring(scoring) : null, matches, championId: null };
   }
 
   function createPlayoffMatch(id, round, title, t1, t2) {
-    return { id, round, title, t1, t2, games: [], time: "", court: "" };
+    const match = { id, round, title, t1, t2, games: [], time: "", court: "" };
+    match.stage = stageForMatch(match);
+    return match;
   }
 
   function resolvePlayoffParticipant(playoffs, participant) {
@@ -1826,7 +1909,7 @@ const TournamentModel = (() => {
     const second = resolvePlayoffParticipant(playoffs, source.t2);
     const result = source.legacySingleGame
       ? getLegacySingleGameResult(source, playoffs.scoring || {})
-      : validateMatchGames(source.games || [], playoffs.scoring || defaultScoring());
+      : validateMatchGames(source.games || [], scoringForMatch(source, playoffs.scoring || defaultScoring()));
     let winner = null;
     let loser = null;
     if (first && source.t2 === null) {
@@ -2020,6 +2103,13 @@ const TournamentModel = (() => {
     validateFixedLeagueSchedule,
     validateMatchGames,
     validateScoringConfig,
+    scoringStages,
+    defaultStageFormats,
+    cloneScoring,
+    stageForMatch,
+    scoringForStage,
+    scoringForMatch,
+    classifyGameScore,
     compareRankCriteria,
     calculateStandings,
     getStandingsTieGroups,
