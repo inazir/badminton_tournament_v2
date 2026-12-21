@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -26,6 +26,7 @@
     <button type="button" data-tab="fixtures">Fixtures</button>
     <button type="button" data-tab="standings">Standings</button>
     <button type="button" data-tab="playoffs">Playoffs</button>
+    <button type="button" data-tab="settings">Settings</button>
   </nav>
 
   <main>
@@ -340,8 +341,26 @@
 
     <section id="standings" class="tab-content">
       <div class="card">
-        <h2>Scoring configuration</h2>
+        <h2>Standings</h2>
         <p id="standings-context" class="context-text">Select a category first.</p>
+      </div>
+      <div id="league-champion-banner" class="champion-banner" role="status" hidden></div>
+      <div id="standings-list"></div>
+    </section>
+
+    <section id="playoffs" class="tab-content">
+      <div class="card">
+        <h2>Qualification &amp; playoffs</h2>
+        <p class="context-text">Playoff format and qualifiers are configured in the Settings tab.</p>
+        <button class="primary-btn" type="submit" form="playoff-config-form">Generate playoffs</button>
+        <div id="champion-banner" class="champion-banner" hidden></div>
+        <div id="playoff-list" class="empty-state">Complete group matches before qualifying players.</div>
+      </div>
+    </section>
+    <section id="settings" class="tab-content">
+      <div class="card">
+        <h2>Scoring configuration</h2>
+        <p id="settings-context" class="context-text">Select a category first.</p>
         <form id="scoring-form" class="entity-form">
           <label>Points to win a game<input id="game-points-to-win" type="number" min="1" step="1" required></label>
           <label>Games per match
@@ -399,13 +418,8 @@
           </div>
         </form>
       </div>
-      <div id="league-champion-banner" class="champion-banner" role="status" hidden></div>
-      <div id="standings-list"></div>
-    </section>
-
-    <section id="playoffs" class="tab-content">
       <div class="card">
-        <h2>Qualification &amp; playoffs</h2>
+        <h2>Playoff configuration</h2>
         <p id="playoff-context" class="context-text">Select a category first.</p>
         <form id="playoff-config-form" class="entity-form">
           <label><span id="qualifying-positions-label">Qualifiers from each group</span>
@@ -423,10 +437,8 @@
           <p id="qualifier-total" class="context-text" aria-live="polite"></p>
           <p id="playoff-format-error" class="form-error" role="alert"></p>
           <p id="playoff-error" class="form-error" role="alert"></p>
-          <button class="primary-btn" type="submit">Generate playoffs</button>
+          <p class="context-text">Playoff settings are saved when you generate playoffs from the Playoffs tab.</p>
         </form>
-        <div id="champion-banner" class="champion-banner" hidden></div>
-        <div id="playoff-list" class="empty-state">Complete group matches before qualifying players.</div>
       </div>
     </section>
   </main>

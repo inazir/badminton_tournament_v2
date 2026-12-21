@@ -38,8 +38,14 @@ test("stage-specific scoring: group 21-20 ends, semifinal 21-20 continues, final
   await page.locator('nav button[data-tab="categories"]').click();
   await page.locator('button[data-category-action="select"]').click();
 
-  // Configuration is visible per stage
+  // Standings shows only standings; configuration lives in Settings
   await page.locator('nav button[data-tab="standings"]').click();
+  await expect(page.locator("#standings #scoring-form")).toHaveCount(0);
+  await expect(page.locator("#standings #playoff-config-form")).toHaveCount(0);
+  await page.locator('nav button[data-tab="settings"]').click();
+  await expect(page.locator("#settings #scoring-form")).toBeVisible();
+  await expect(page.locator("#settings #playoff-config-form")).toBeVisible();
+  await expect(page.locator("#settings-context")).toContainText("Singles");
   await expect(page.locator("#stage-group-margin")).toHaveValue("1");
   await expect(page.locator("#stage-semifinal-margin")).toHaveValue("2");
   await expect(page.locator("#stage-final-games")).toHaveValue("3");

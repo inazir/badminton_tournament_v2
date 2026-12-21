@@ -208,7 +208,7 @@ test("one-game result saves in one click, CSV preview and selection persist", as
   await page.click("#approve-groups");
   await page.click('nav button[data-tab="fixtures"]');
   await page.click('#fixture-config-form button[type="submit"]');
-  await page.click('nav button[data-tab="standings"]');
+  await page.click('nav button[data-tab="settings"]');
   await page.selectOption("#games-per-match", "1");
   await page.click('#scoring-form button[type="submit"]');
   await page.click('nav button[data-tab="fixtures"]');

@@ -102,14 +102,16 @@ test("Fixed-Match League adjustment, statuses, standings and playoffs", async ({
 
   await page.click('nav button[data-tab="standings"]');
   await expect(page.locator("#standings-list")).toContainText("League standings");
-  await expect(page.locator("#scoring-policy-note")).toContainText("win 2, draw 1, loss 0");
+  await expect(page.locator("#standings #scoring-form")).toHaveCount(0);
 
-  await page.click('nav button[data-tab="playoffs"]');
+  await page.click('nav button[data-tab="settings"]');
+  await expect(page.locator("#scoring-policy-note")).toContainText("win 2, draw 1, loss 0");
   await expect(page.locator("#qualifying-positions-label"))
     .toHaveText("Total qualifiers from league standings");
   await page.fill("#qualifying-positions", "4");
   await page.selectOption("#playoff-format", "semifinal");
-  await page.click('#playoff-config-form button[type="submit"]');
+  await page.click('nav button[data-tab="playoffs"]');
+  await page.click('button[form="playoff-config-form"]');
   await expect(page.locator("#playoff-list")).toContainText("Semifinals");
   await expect(page.locator("#playoff-error")).toHaveText("");
 });
