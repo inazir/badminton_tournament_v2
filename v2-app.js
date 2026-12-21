@@ -285,7 +285,7 @@ function guardApplicationActions(event) {
   if (event.type === "click" && event.target.closest("a[download]")) return;
   if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
-      && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #export-backup")) return;
+      && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #scorer-sign-out, #export-backup")) return;
   if (event.type === "click" && applicationReady && !savingInProgress && localRecoveryMode
       && event.target.closest("#import-backup-file, #import-backup")) return;
   if (event.type === "change" && applicationReady && localRecoveryMode
@@ -3397,17 +3397,22 @@ document.getElementById("google-sign-in").addEventListener("click", async (event
   }
 });
 
-document.getElementById("google-sign-out").addEventListener("click", async (event) => {
+async function handleSignOut(event) {
   const button = event.currentTarget;
   button.disabled = true;
   try {
     await supabaseAuth.signOut();
   } catch (error) {
-    document.getElementById("auth-error").textContent = `Sign-out failed: ${error.message}`;
+    const message = `Sign-out failed: ${error.message}`;
+    document.getElementById("auth-error").textContent = message;
+    document.getElementById("scorer-error").textContent = message;
   } finally {
     button.disabled = false;
   }
-});
+}
+
+document.getElementById("google-sign-out").addEventListener("click", handleSignOut);
+document.getElementById("scorer-sign-out").addEventListener("click", handleSignOut);
 
 loadApplicationState().then(initializeSupabaseAuthentication);
 

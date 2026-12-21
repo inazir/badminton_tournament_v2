@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Badminton Tournament Manager V2</title>
-  <link rel="stylesheet" href="styles.css?v=stage2">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="v2-header">
@@ -33,6 +33,7 @@
       <div class="card">
         <h2>Scorer workspace</h2>
         <p id="scorer-status" class="context-text" role="status"></p>
+        <button id="scorer-sign-out" class="secondary-btn" type="button">Sign out</button>
         <button id="request-scorer-access" class="primary-btn" type="button" hidden>Request scorer access</button>
         <p id="scorer-error" class="form-error" role="alert"></p>
         <div id="scorer-tournaments"></div>
@@ -430,13 +431,13 @@
     </section>
   </main>
 
-  <script src="v2-model.js?v=stage2"></script>
-  <script src="v2-storage.js?v=stage2"></script>
-  <script src="v2-repository.js?v=stage2"></script>
-  <script src="v2-export.js?v=stage2"></script>
+  <script src="v2-model.js?v=stage3"></script>
+  <script src="v2-storage.js"></script>
+  <script src="v2-repository.js"></script>
+  <script src="v2-export.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="supabase-config.js?v=stage2"></script>
-  <script src="v2-supabase.js?v=stage2"></script>
-  <script src="v2-app.js?v=stage2"></script>
+  <script src="supabase-config.js"></script>
+  <script src="v2-supabase.js"></script>
+  <script src="v2-app.js?v=stage3"></script>
 </body>
 </html>
