@@ -83,6 +83,11 @@
           </div>
         </form>
         <div id="tournament-list" class="empty-state">No tournaments configured yet.</div>
+        <section id="archived-tournaments" aria-label="Archived tournaments">
+          <h3>Archived Tournaments</h3>
+          <p class="context-text">Archived tournaments are hidden from the active list and their public link is inaccessible. All data is preserved and they can be restored.</p>
+          <div id="archived-tournament-list" class="empty-state">No archived tournaments.</div>
+        </section>
         <p id="tournament-fixture-pdf-error" class="form-error" role="alert"></p>
         <div id="court-management" class="court-management" hidden>
           <div class="section-heading">
@@ -443,13 +448,13 @@
     </section>
   </main>
 
-  <script src="v2-model.js?v=settings1"></script>
-  <script src="v2-storage.js"></script>
+  <script src="v2-model.js?v=archive1"></script>
+  <script src="v2-storage.js?v=archive1"></script>
   <script src="v2-repository.js"></script>
   <script src="v2-export.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="v2-supabase.js"></script>
-  <script src="v2-app.js?v=settings1"></script>
+  <script src="v2-app.js?v=archive1"></script>
 </body>
 </html>
