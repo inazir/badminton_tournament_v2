@@ -1,5 +1,6 @@
 const TournamentModel = (() => {
   const allowedStatuses = ["draft", "published", "completed", "archived"];
+  const preArchiveStatuses = ["draft", "published", "completed"];
   const categoryFormats = ["group-round-robin", "single-league-fixed-matches"];
   const matchStatuses = ["scheduled", "in-progress", "suspended", "completed", "cancelled"];
   const matchResultTypes = ["win", "draw", "no-result", "walkover", "retirement", "disqualification"];
@@ -21,14 +22,46 @@ const TournamentModel = (() => {
     return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   }
 
+  function archiveTournament(tournament) {
+    if (!tournament || tournament.status === "archived") return tournament;
+    tournament.preArchiveStatus = preArchiveStatuses.includes(tournament.status)
+      ? tournament.status : "draft";
+    tournament.status = "archived";
+    return tournament;
+  }
+
+  function restoreTournament(tournament) {
+    if (!tournament || tournament.status !== "archived") return tournament;
+    tournament.status = preArchiveStatuses.includes(tournament.preArchiveStatus)
+      ? tournament.preArchiveStatus : "draft";
+    delete tournament.preArchiveStatus;
+    return tournament;
+  }
+
+  function applyTournamentStatus(tournament, status) {
+    if (!tournament || !allowedStatuses.includes(status)) return tournament;
+    if (status === "archived") {
+      if (tournament.status !== "archived") archiveTournament(tournament);
+    } else {
+      tournament.status = status;
+      delete tournament.preArchiveStatus;
+    }
+    return tournament;
+  }
+
   function createTournament(input = {}) {
+    const status = allowedStatuses.includes(input.status) ? input.status : "draft";
     return {
       id: input.id || createId("tournament"),
       name: String(input.name || "").trim(),
       startDate: input.startDate || "",
       endDate: input.endDate || "",
       description: String(input.description || "").trim(),
-      status: allowedStatuses.includes(input.status) ? input.status : "draft",
+      status,
+      ...(status === "archived" ? {
+        preArchiveStatus: preArchiveStatuses.includes(input.preArchiveStatus)
+          ? input.preArchiveStatus : "draft"
+      } : {}),
       courts: input.courts && typeof input.courts === "object" ? input.courts : {},
       referees: input.referees && typeof input.referees === "object" ? input.referees : {},
       scheduling: input.scheduling && typeof input.scheduling === "object" ? input.scheduling : { matchDurationMinutes: 30, minRestMinutes: 0, warningsEnabled: true },
@@ -2080,6 +2113,10 @@ const TournamentModel = (() => {
     createReferee,validateRefereeAssignment,autoAssignReferees,
     parsePlayerCsv,
     allowedStatuses,
+    preArchiveStatuses,
+    archiveTournament,
+    restoreTournament,
+    applyTournamentStatus,
     categoryFormats,
     matchStatuses,
     matchResultTypes,

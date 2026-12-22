@@ -6,6 +6,7 @@ const TournamentStorage = ((TournamentModel) => {
   const applicationVersion = "2";
   const backupFormat = "badminton-tournament-manager-v2";
   const tournamentStatuses = new Set(["draft", "published", "completed", "archived"]);
+  const preArchiveStatuses = new Set(["draft", "published", "completed"]);
   const categoryTypes = new Set(["doubles", "singles"]);
   const roundRobinTypes = new Set(["single", "double", "partial"]);
   const playoffFormats = new Set(["single-elimination", "semifinal", "quarterfinal", "top-4"]);
@@ -590,6 +591,10 @@ const TournamentStorage = ((TournamentModel) => {
       requireRecord(tournament, path);
       if (tournament.id !== id || !tournamentStatuses.has(tournament.status)) {
         throw new TypeError(`Invalid tournament record at ${path}.`);
+      }
+      if (tournament.preArchiveStatus !== undefined && tournament.preArchiveStatus !== null
+          && !preArchiveStatuses.has(tournament.preArchiveStatus)) {
+        throw new TypeError(`Invalid pre-archive status at ${path}.preArchiveStatus.`);
       }
       requireString(tournament.name, `${path}.name`);
       requireString(tournament.startDate, `${path}.startDate`, true);
