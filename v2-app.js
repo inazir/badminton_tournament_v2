@@ -9,7 +9,7 @@ let selectedTournamentId = null;
 let selectedCategoryId = null;
 const matchDrafts = new Map();
 function persistSelection(){try{localStorage.setItem("btm-selection",JSON.stringify({t:selectedTournamentId,c:selectedCategoryId}))}catch(e){}}
-function restoreSelection(){try{const v=JSON.parse(localStorage.getItem("btm-selection")||"null");if(v&&v2Store.tournaments[v.t]){selectedTournamentId=v.t;selectedCategoryId=v2Store.tournaments[v.t].categories[v.c]?v.c:null}}catch(e){}}
+function restoreSelection(){try{const v=JSON.parse(localStorage.getItem("btm-selection")||"null");const t=v&&v2Store.tournaments[v.t];if(t&&t.status!=="archived"){selectedTournamentId=v.t;selectedCategoryId=t.categories[v.c]?v.c:null}}catch(e){}}
 const localRepository = TournamentRepository.createLocalStorageRepository();
 let v2Repository = localRepository;
 let unsubscribeCloud = null;
@@ -311,16 +311,24 @@ function switchV2Tab(tabId) {
 
 function renderTournaments() {
   const container = document.getElementById("tournament-list");
+  const archivedContainer = document.getElementById("archived-tournament-list");
   const tournaments = Object.values(v2Store.tournaments);
+  const active = tournaments.filter((tournament) => tournament.status !== "archived");
+  const archived = tournaments.filter((tournament) => tournament.status === "archived");
 
-  if (tournaments.length === 0) {
-    container.className = "empty-state";
-    container.textContent = "No tournaments configured yet.";
-    return;
+  if (selectedTournamentId && v2Store.tournaments[selectedTournamentId]?.status === "archived") {
+    selectedTournamentId = null;
+    selectedCategoryId = null;
+    persistSelection();
   }
 
-  container.className = "";
-  container.innerHTML = tournaments.map((tournament) => `
+  if (active.length === 0) {
+    container.className = "empty-state";
+    container.textContent = tournaments.length === 0
+      ? "No tournaments configured yet." : "No active tournaments.";
+  } else {
+    container.className = "";
+    container.innerHTML = active.map((tournament) => `
     <article class="list-item ${tournament.id === selectedTournamentId ? "selected" : ""}" data-tournament-id="${escapeHtml(tournament.id)}">
       <h3>${escapeHtml(tournament.name)}</h3>
       <p>${escapeHtml(tournament.status)} | ${escapeHtml(formatDateRange(tournament))}</p>
@@ -330,9 +338,30 @@ function renderTournaments() {
         <button class="small-btn" type="button" data-action="edit" data-id="${escapeHtml(tournament.id)}">Edit</button>
         <button class="small-btn" type="button" data-action="export-fixtures-pdf" data-id="${escapeHtml(tournament.id)}">Save tournament PDF</button>
         ${tournament.status === "published" ? `<button class="small-btn" type="button" data-action="copy-public-link" data-id="${escapeHtml(tournament.id)}">Copy public link</button>` : ""}
+        <button class="small-btn" type="button" data-action="archive" data-id="${escapeHtml(tournament.id)}">Archive</button>
       </div>
     </article>
   `).join("");
+  }
+
+  if (archivedContainer) {
+    if (archived.length === 0) {
+      archivedContainer.className = "empty-state";
+      archivedContainer.textContent = "No archived tournaments.";
+    } else {
+      archivedContainer.className = "";
+      archivedContainer.innerHTML = archived.map((tournament) => `
+    <article class="list-item" data-archived-tournament-id="${escapeHtml(tournament.id)}">
+      <h3>${escapeHtml(tournament.name)}</h3>
+      <p>archived (was ${escapeHtml(tournament.preArchiveStatus || "draft")}) | ${escapeHtml(formatDateRange(tournament))}</p>
+      ${tournament.description ? `<p>${escapeHtml(tournament.description)}</p>` : ""}
+      <div class="list-actions">
+        <button class="small-btn" type="button" data-action="restore" data-id="${escapeHtml(tournament.id)}">Restore</button>
+      </div>
+    </article>
+  `).join("");
+    }
+  }
   renderCategories();
   renderCourts();
 }
@@ -535,32 +564,41 @@ document.getElementById("tournament-form").addEventListener("submit", (event) =>
     return;
   }
 
+  const newStatus = document.getElementById("tournament-status").value;
   if (id && v2Store.tournaments[id]) {
-    Object.assign(v2Store.tournaments[id], {
+    const existing = v2Store.tournaments[id];
+    Object.assign(existing, {
       name,
       startDate,
       endDate,
-      status: document.getElementById("tournament-status").value,
       description: document.getElementById("tournament-description").value.trim()
     });
+    TournamentModel.applyTournamentStatus(existing, newStatus);
+    if (existing.status === "archived" && selectedTournamentId === existing.id) {
+      selectedTournamentId = null;
+      selectedCategoryId = null;
+      persistSelection();
+    }
   } else {
     const tournament = TournamentModel.createTournament({
       name,
       startDate,
       endDate,
-      status: document.getElementById("tournament-status").value,
+      status: newStatus,
       description: document.getElementById("tournament-description").value.trim()
     });
     v2Store.tournaments[tournament.id] = tournament;
-    selectedTournamentId = tournament.id; persistSelection();
+    if (tournament.status !== "archived") {
+      selectedTournamentId = tournament.id; persistSelection();
+    }
   }
 
   closeTournamentForm();
-  renderTournaments();
+  renderApplication();
   saveV2State();
 });
 
-document.getElementById("tournament-list").addEventListener("click", (event) => {
+function handleTournamentListClick(event) {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
   const tournament = v2Store.tournaments[button.dataset.id];
@@ -585,6 +623,24 @@ document.getElementById("tournament-list").addEventListener("click", (event) => 
     else window.prompt("Copy the public tournament link:", url);
     return;
   }
+  if (button.dataset.action === "archive") {
+    if (!window.confirm(`Archive "${tournament.name}"? It will disappear from the active tournament list, all its data will be preserved, its public link will become inaccessible, and it can be restored later from Archived Tournaments.`)) return;
+    TournamentModel.archiveTournament(tournament);
+    if (selectedTournamentId === tournament.id) {
+      selectedTournamentId = null;
+      selectedCategoryId = null;
+      persistSelection();
+    }
+    renderApplication();
+    saveV2State();
+    return;
+  }
+  if (button.dataset.action === "restore") {
+    TournamentModel.restoreTournament(tournament);
+    renderApplication();
+    saveV2State();
+    return;
+  }
   if (button.dataset.action === "edit") {
     openTournamentForm(tournament);
   } else if (button.dataset.action === "select") {
@@ -597,10 +653,14 @@ document.getElementById("tournament-list").addEventListener("click", (event) => 
     renderStandings();
     renderPlayoffs();
   }
-});
+}
+
+document.getElementById("tournament-list").addEventListener("click", handleTournamentListClick);
+document.getElementById("archived-tournament-list")?.addEventListener("click", handleTournamentListClick);
 
 function getSelectedTournament() {
-  return selectedTournamentId ? v2Store.tournaments[selectedTournamentId] : null;
+  const tournament = selectedTournamentId ? v2Store.tournaments[selectedTournamentId] : null;
+  return tournament && tournament.status !== "archived" ? tournament : null;
 }
 
 function isFixedLeague(category) {
@@ -3007,7 +3067,8 @@ function setScorerMode(enabled) {
 
 function renderScorerManagement(data) {
   const selector = document.getElementById("scorer-tournament-ids");
-  const tournaments = Object.values(v2Store.tournaments || {});
+  const tournaments = Object.values(v2Store.tournaments || {})
+    .filter((tournament) => tournament.status !== "archived");
   selector.innerHTML = tournaments.map((tournament) =>
     `<option value="${escapeHtml(tournament.id)}">${escapeHtml(tournament.name)}</option>`
   ).join("");

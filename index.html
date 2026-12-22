@@ -3,13 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Badminton Tournament Manager V2</title>
+  <title>Badminton Tournament Manager</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="v2-header">
     <h1>Badminton Tournament Manager</h1>
-    <p>Version 2</p>
   </header>
 
   <div class="status-bar v2-status" role="status">
@@ -83,6 +82,11 @@
           </div>
         </form>
         <div id="tournament-list" class="empty-state">No tournaments configured yet.</div>
+        <section id="archived-tournaments" aria-label="Archived tournaments">
+          <h3>Archived Tournaments</h3>
+          <p class="context-text">Archived tournaments are hidden from the active list and their public link is inaccessible. All data is preserved and they can be restored.</p>
+          <div id="archived-tournament-list" class="empty-state">No archived tournaments.</div>
+        </section>
         <p id="tournament-fixture-pdf-error" class="form-error" role="alert"></p>
         <div id="court-management" class="court-management" hidden>
           <div class="section-heading">

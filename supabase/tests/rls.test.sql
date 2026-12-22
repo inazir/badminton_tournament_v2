@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(82);
+select plan(91);
 
 create function app_private.permission_default_probe()
 returns boolean
@@ -582,6 +582,55 @@ select throws_ok(
         '{tournaments,t1,categories,cat,matches}','{}'::jsonb))
     from fixed_league_fixture$$,
   '22023', null, 'fixed-match validation rejects adjustment that does not match target degrees');
+
+-- Archive Tournament: archiving preserves the previous status, removes the
+-- public projection, hides the tournament from the scorer workspace and
+-- rejects scorer submissions; restoring republishes it. State here:
+-- public-open is published (revision 5) and user ...004 is its scorer.
+select has_column('public', 'tournaments', 'pre_archive_status',
+  'tournaments store the pre-archive status');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.save_tournament_store(5,
+    '{"tournaments":{"public-open":{"id":"public-open","name":"Recreated Open",
+      "status":"archived","preArchiveStatus":"published","categories":{}}}}'::jsonb)$$,
+  'manager can archive a published tournament');
+reset role;
+select is((select pre_archive_status from public.tournaments where id = 'public-open'),
+  'published', 'archiving stores the previous status');
+select is((select count(*) from public.published_tournaments
+  where tournament_id = 'public-open'), 0::bigint,
+  'archived tournament has no public projection');
+select is(app_private.build_tournament_store()
+    #>> '{tournaments,public-open,preArchiveStatus}',
+  'published', 'preArchiveStatus round-trips through the tournament store');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000004', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+select is(public.get_assigned_tournaments()->'tournaments', '{}'::jsonb,
+  'scorer workspace skips archived tournaments');
+select throws_ok(
+  $$select public.submit_match_score(6, 'public-open', 'category-a', 'match-a',
+    'group', '[{"s1":"21","s2":"10"}]'::jsonb)$$,
+  '23514', null, 'scorer cannot submit a score to an archived tournament');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.save_tournament_store(6,
+    '{"tournaments":{"public-open":{"id":"public-open","name":"Recreated Open",
+      "status":"published","categories":{}}}}'::jsonb)$$,
+  'manager can restore an archived tournament');
+reset role;
+select ok((select pre_archive_status is null from public.tournaments
+    where id = 'public-open')
+  and (select count(*) from public.published_tournaments
+    where tournament_id = 'public-open') = 1,
+  'restoring clears the pre-archive status and republishes the tournament');
 
 set local role anon;
 select is((select count(*) from public.published_tournaments), 1::bigint,
