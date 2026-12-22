@@ -85,6 +85,16 @@ const TournamentStorage = ((TournamentModel) => {
     return store;
   }
 
+  function normalizeMatchNumbers(store) {
+    if (!isRecord(store) || !isRecord(store.tournaments)) return store;
+    Object.values(store.tournaments).forEach((tournament) => {
+      if (isRecord(tournament) && isRecord(tournament.categories)) {
+        TournamentModel.assignMatchNumbers(tournament, { backfill: true });
+      }
+    });
+    return store;
+  }
+
   function validateParticipant(participant, path, id) {
     requireRecord(participant, path);
     if (participant.id !== id) throw new TypeError(`Invalid participant ID at ${path}.`);
@@ -132,6 +142,11 @@ const TournamentStorage = ((TournamentModel) => {
     }
     const error = TournamentModel.validateScoringConfig(scoring);
     if (error) throw new TypeError(`Invalid scoring configuration at ${path}: ${error}`);
+  }
+
+  function validateMatchNumber(match, path) {
+    if (match.match_number !== undefined) requireInteger(match.match_number, `${path}.match_number`, 1);
+    if (match.matchNumber !== undefined) requireInteger(match.matchNumber, `${path}.matchNumber`, 1);
   }
 
   function validateGameScores(match, scoring, path) {
@@ -211,6 +226,7 @@ const TournamentStorage = ((TournamentModel) => {
           throw new TypeError(`Match participants do not belong to its group at ${matchPath}.`);
         }
       }
+      validateMatchNumber(match, matchPath);
       requireInteger(match.leg, `${matchPath}.leg`, 1);
       requireInteger(match.round, `${matchPath}.round`, 1);
       if (match.time !== undefined) requireString(match.time, `${matchPath}.time`, true);
@@ -347,6 +363,7 @@ const TournamentStorage = ((TournamentModel) => {
     validateEntityMap(playoffs.matches, `${path}.matches`, (match, matchPath, id) => {
       requireRecord(match, matchPath);
       if (match.id !== id) throw new TypeError(`Invalid playoff match ID at ${matchPath}.`);
+      validateMatchNumber(match, matchPath);
       requireInteger(match.round, `${matchPath}.round`, 1);
       requireString(match.title, `${matchPath}.title`);
       if (match.time !== undefined) requireString(match.time, `${matchPath}.time`, true);
@@ -621,7 +638,23 @@ const TournamentStorage = ((TournamentModel) => {
       if (tournament.startDate && tournament.endDate && tournament.endDate < tournament.startDate) {
         throw new TypeError(`Tournament end date precedes its start date at ${path}.`);
       }
+      if (tournament.nextMatchNumber !== undefined) {
+        requireInteger(tournament.nextMatchNumber, `${path}.nextMatchNumber`, 1);
+      }
       validateEntityMap(tournament.categories, `${path}.categories`, validateCategory);
+      const seenNumbers = new Set();
+      Object.values(tournament.categories).forEach((category) => {
+        [...Object.values(category.matches || {}), ...Object.values(category.playoffs?.matches || {})]
+          .forEach((match) => {
+            const number = TournamentModel.matchNumberOf(match);
+            if (number !== null) {
+              if (seenNumbers.has(number)) {
+                throw new TypeError(`Duplicate match number M${number} at ${path}.`);
+              }
+              seenNumbers.add(number);
+            }
+          });
+      });
     });
     return store;
   }
@@ -776,7 +809,7 @@ const TournamentStorage = ((TournamentModel) => {
     try {
       if (envelope.schemaVersion === 1) {
         const migrated = migrateV1ToV2(envelope.data);
-        normalizeCourtAssignments(migrated);
+        normalizeCourtAssignments(migrated); normalizeMatchNumbers(migrated);
         validateStore(migrated);
         preserveRawValue(target, preMigrationBackupKey, raw, "schema-v1-migration");
         save(migrated, target);
@@ -785,7 +818,7 @@ const TournamentStorage = ((TournamentModel) => {
       if (envelope.schemaVersion !== schemaVersion) {
         throw new Error("Saved V2 data uses an unsupported schema version; the original data was preserved for recovery and left untouched.");
       }
-      normalizeCourtAssignments(envelope.data);
+      normalizeCourtAssignments(envelope.data); normalizeMatchNumbers(envelope.data);
       return validateStore(envelope.data);
     } catch (error) {
       preserveRecoveryValue(target, raw, "load-failed");
@@ -795,6 +828,7 @@ const TournamentStorage = ((TournamentModel) => {
 
   function save(store, storage) {
     normalizeCourtAssignments(store);
+    normalizeMatchNumbers(store);
     validateStore(store);
     const envelope = {
       schemaVersion,
@@ -807,6 +841,7 @@ const TournamentStorage = ((TournamentModel) => {
 
   function exportBackup(store, createdAt = new Date().toISOString()) {
     normalizeCourtAssignments(store);
+    normalizeMatchNumbers(store);
     validateStore(store);
     const backup = {
       format: backupFormat,
@@ -837,6 +872,7 @@ const TournamentStorage = ((TournamentModel) => {
     }
     const data = backup.schemaVersion === 1 ? migrateV1ToV2(backup.data) : backup.data;
     normalizeCourtAssignments(data);
+    normalizeMatchNumbers(data);
     validateStore(data);
     return data;
   }
