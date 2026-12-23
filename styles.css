@@ -119,6 +119,8 @@ form.scorer-match, .match-editor { border-left: 5px solid var(--court); }
 .match-editor:has([data-field="status"] option[value="in-progress"]:checked) { border-left-color: var(--shuttle); }
 .match-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; align-items: end; }
 .match-fields > label { min-width: 0; }
+.match-fields > label:has(> [data-field="time"]),
+.match-fields > label:has(> [data-field="court"]) { text-align: center; justify-items: stretch; }
 .match-fields input, .match-fields select { width: 100%; min-width: 0; max-width: 100%; }
 @media (max-width: 600px) { .match-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .game-score-list { display: grid; gap: 8px; margin: 10px 0; }
