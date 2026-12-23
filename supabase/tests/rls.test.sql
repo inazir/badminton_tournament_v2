@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(91);
+select plan(103);
 
 create function app_private.permission_default_probe()
 returns boolean
@@ -631,6 +631,71 @@ select ok((select pre_archive_status is null from public.tournaments
   and (select count(*) from public.published_tournaments
     where tournament_id = 'public-open') = 1,
   'restoring clears the pre-archive status and republishes the tournament');
+
+-- Permanent match numbering: server allocation ignores client numbers for an
+-- existing tournament, preserves numbers by match ID, never reuses deleted
+-- numbers, and exposes M codes to scorer/public projections. Revision is 7.
+select has_column('public', 'matches', 'match_number',
+  'matches store a permanent match number');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.save_tournament_store(7,
+    '{"tournaments":{"public-open":{"id":"public-open","name":"Recreated Open","status":"published","nextMatchNumber":1,
+      "categories":{
+        "men":{"id":"men","name":"Men","type":"singles","scoring":{"gamePointsToWin":21,"gamesPerMatch":1,"winningMargin":1,"maxPoints":21,"winPoints":2,"drawPoints":1,"lossPoints":0,"policyVersion":2,"tieBreakers":["matchPoints","rallyDifference","headToHead","pointsScored","matchWins"]},"participants":{"a":{"id":"a","name":"A"},"b":{"id":"b","name":"B"}},"teams":{},"groups":{},"fixtures":{},"matches":{
+          "m1":{"id":"m1","groupId":"g1","leg":1,"round":1,"t1":"a","t2":"b","games":[],"match_number":99},
+          "m2":{"id":"m2","groupId":"g1","leg":1,"round":1,"t1":"b","t2":"a","games":[]}},"playoffs":{}},
+        "kids":{"id":"kids","name":"Kids","type":"singles","scoring":{"gamePointsToWin":21,"gamesPerMatch":1,"winningMargin":1,"maxPoints":21,"winPoints":2,"drawPoints":1,"lossPoints":0,"policyVersion":2,"tieBreakers":["matchPoints","rallyDifference","headToHead","pointsScored","matchWins"]},"participants":{"k1":{"id":"k1","name":"K1"},"k2":{"id":"k2","name":"K2"}},"teams":{},"groups":{},"fixtures":{},"matches":{
+          "km1":{"id":"km1","groupId":"g2","leg":1,"round":1,"t1":"k1","t2":"k2","games":[],"match_number":1}},"playoffs":{}}
+      }}}}'::jsonb)$$,
+  'manager save allocates match numbers server-side');
+reset role;
+select is((select match_number from public.matches where tournament_id='public-open' and id='km1'),
+  1, 'first allocated match is M1');
+select is((select match_number from public.matches where tournament_id='public-open' and id='m1'),
+  2, 'client-supplied number 99 is ignored for existing tournament');
+select is((select match_number from public.matches where tournament_id='public-open' and id='m2'),
+  3, 'unnumbered match receives next sequential number');
+select is((select next_number from app_private.tournament_match_counters
+  where tournament_id='public-open'), 4, 'counter advances past allocated numbers');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.save_tournament_store(8,
+    '{"tournaments":{"public-open":{"id":"public-open","name":"Recreated Open","status":"published","nextMatchNumber":1,
+      "categories":{
+        "men":{"id":"men","name":"Men","type":"singles","scoring":{"gamePointsToWin":21,"gamesPerMatch":1,"winningMargin":1,"maxPoints":21,"winPoints":2,"drawPoints":1,"lossPoints":0,"policyVersion":2,"tieBreakers":["matchPoints","rallyDifference","headToHead","pointsScored","matchWins"]},"participants":{"a":{"id":"a","name":"A"},"b":{"id":"b","name":"B"}},"teams":{},"groups":{},"fixtures":{},"matches":{
+          "m1":{"id":"m1","groupId":"g1","leg":1,"round":1,"t1":"a","t2":"b","games":[],"match_number":50},
+          "m2":{"id":"m2","groupId":"g1","leg":1,"round":1,"t1":"b","t2":"a","games":[],"match_number":3},
+          "m3":{"id":"m3","groupId":"g1","leg":1,"round":2,"t1":"a","t2":"b","games":[],"match_number":1}},"playoffs":{}}
+      }}}}'::jsonb)$$,
+  'stale client save cannot renumber or rewind the counter');
+reset role;
+select is((select match_number from public.matches where tournament_id='public-open' and id='m1'),
+  2, 'existing match keeps its number despite client renumber attempt');
+select is((select match_number from public.matches where tournament_id='public-open' and id='m3'),
+  4, 'deleted M1 is never reused');
+select ok((select data::text from public.published_tournaments
+  where tournament_id='public-open') like '%"match_code": "M2"%'
+  or (select data::text from public.published_tournaments
+  where tournament_id='public-open') like '%"match_code":"M2"%',
+  'public projection exposes match codes');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000004', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+select ok(public.get_assigned_tournaments()::text like '%M2%',
+  'scorer workspace exposes match codes');
+select throws_ok(
+  $$select public.save_tournament_store(9, '{"tournaments":{}}'::jsonb)$$,
+  '42501', null, 'scorer cannot allocate or renumber matches');
+reset role;
+
 
 set local role anon;
 select is((select count(*) from public.published_tournaments), 1::bigint,

@@ -103,7 +103,7 @@ test("cloud transport uses RPC and reports revision conflicts", async () => {
   const record = await transport.read();
   assert.equal(record.revision, 2);
   assert.equal(JSON.parse(record.payload).tournaments instanceof Object, true);
-  assert.equal(await transport.write(2, { payload: '{"tournaments":{}}' }), true);
+  assert.deepEqual(await transport.write(2, { payload: '{"tournaments":{}}' }), { revision: 2, store: { tournaments: {} } });
   assert.equal(stub.calls.some(([name]) => name === "save_tournament_store"), true);
 
   stub.setRpcError({ code: "40001", message: "revision conflict" });

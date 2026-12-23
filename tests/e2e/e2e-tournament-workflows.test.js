@@ -547,7 +547,7 @@ test("Men's Doubles: allocate 14 teams into two groups and generate 42 fixtures"
   // Verify each team plays 6 matches within its own group, no cross-group or duplicates
   const verifyGroupFixtures = async (groupLocator, expectedTeams) => {
     const matchTitles = await groupLocator.locator('.match-editor h4').allInnerTexts();
-    const pairings = matchTitles.map(t => t.replace(/^Match \d+: /, ''));
+    const pairings = matchTitles.map(t => t.replace(/^M\d+ · .*?: /, ''));
     const unique = new Set(pairings);
     expect(unique.size).toBe(21);
     const counts = {};
@@ -658,7 +658,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
     const matches = [];
     for (const row of await group.locator(".match-editor").all()) {
       const heading = await row.locator("h4").innerText();
-      const [first, second] = heading.replace(/^Match \d+: /, "").split(" vs ");
+      const [first, second] = heading.replace(/^M\d+ · .*?: /, "").split(" vs ");
       if ((first === teamA && second === teamB) || (first === teamB && second === teamA)) {
         matches.push({ row, first, second });
       }
@@ -906,7 +906,7 @@ async function findScoringMatch(page, teamA, teamB) {
   const matches = [];
   for (const row of await page.locator("#fixture-list .match-editor").all()) {
     const [first, second] = (await row.locator("h4").innerText())
-      .replace(/^Match \d+: /, "")
+      .replace(/^M\d+ · .*?: /, "")
       .split(" vs ");
     if ((first === teamA && second === teamB) || (first === teamB && second === teamA)) {
       matches.push({ row, first, second });
@@ -1356,7 +1356,7 @@ test("Persistence: tournament data, results and standings survive browser reload
       const teamAppearances = Object.fromEntries(expectedTeams.map((name) => [name, 0]));
       for (const row of await rows.all()) {
         allMatchIds.push(await row.getAttribute("data-match-id"));
-        const pairing = (await row.locator("h4").innerText()).replace(/^Match \d+: /, "");
+        const pairing = (await row.locator("h4").innerText()).replace(/^M\d+ · .*?: /, "");
         pairings.push(pairing);
         const [first, second] = pairing.split(" vs ");
         expect(expectedTeams).toContain(first);

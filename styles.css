@@ -128,3 +128,5 @@
     .entity-form .checkbox-row input, .match-fields .checkbox-row input { width: auto; }
     .match-fields select { min-width: 0; width: 100%; padding: 7px; border: 1px solid var(--border); border-radius: 6px; background: white; }
     .fixture-summary { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 8px 0; background: #f8fafc; }
+
+.match-code{font-weight:800;letter-spacing:.02em}

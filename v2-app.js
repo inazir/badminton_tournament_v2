@@ -219,12 +219,15 @@ async function persistStore(store, successMessage, restoreOnFailure) {
   if (savingInProgress) { saveQueued = true; return false; }
   savingInProgress = true;
   const repository = v2Repository;
+  Object.values(store.tournaments || {}).forEach((tournament) => TournamentModel.assignMatchNumbers(tournament));
   updateStorageStatus(repository === localRepository ? "Saving local tournament data…" : "Saving cloud tournament data…");
   try {
-    const savedAt = await repository.save(store);
+    const saveResult = await repository.save(store);
     if (repository !== v2Repository) return false;
-    v2Store = store;
-    lastPersistedStore = cloneStore(store);
+    const savedAt = typeof saveResult === "string" ? saveResult : saveResult.savedAt;
+    v2Store = saveResult && saveResult.store ? saveResult.store : store;
+    lastPersistedStore = cloneStore(v2Store);
+    if (saveResult && saveResult.store) renderApplication();
     updateStorageStatus(`${repository === localRepository ? successMessage : "Saved to cloud at"} ${new Date(savedAt).toLocaleTimeString()}`);
     return true;
   } catch (error) {
@@ -1207,6 +1210,40 @@ document.getElementById("approve-groups").addEventListener("click", () => {
 });
 
 function stageLabel(stage) { return { group: "Group Stage", semifinal: "Semifinal", final: "Final", thirdPlace: "Third-place playoff" }[stage] || stage; }
+function matchCode(match) { return TournamentModel.matchLabel(match); }
+function normalizeMatchSearch(value) { return String(value || "").toLowerCase().replace(/\s+/g, ""); }
+function matchSearchMatches(query, text) {
+  const q = normalizeMatchSearch(query);
+  if (!q) return true;
+  const haystack = normalizeMatchSearch(text);
+  return haystack.includes(q) || (/^\d+$/.test(q) && haystack.includes(`m${q}`));
+}
+function assignNumbersForSelectedTournament() {
+  const tournament = getSelectedTournament();
+  if (tournament) TournamentModel.assignMatchNumbers(tournament);
+}
+function installPlayoffBracket(category, bracket) {
+  const existing = category.playoffs?.matches || {};
+  const reconciled = TournamentModel.reconcileMatches(
+    existing, Object.values(bracket.matches || {}), TournamentModel.playoffMatchLogicalKey);
+  const changedScored = reconciled.preserved.filter((match) => {
+    const before = existing[match.id];
+    return TournamentModel.matchHasScore(before)
+      && JSON.stringify([before.t1, before.t2]) !== JSON.stringify([match.t1, match.t2]);
+  });
+  if ((reconciled.removedScored.length || changedScored.length)
+      && !window.confirm("Regenerating playoffs would remove or change scored playoff matches. Their scores will be discarded. Continue?")) {
+    return false;
+  }
+  changedScored.forEach((match) => {
+    match.games = []; match.legacySingleGame = false;
+    delete match.status; delete match.resultType; delete match.scoreSubmittedBy; delete match.scoreSubmittedAt;
+  });
+  bracket.matches = reconciled.matches;
+  category.playoffs = bracket;
+  assignNumbersForSelectedTournament();
+  return true;
+}
 function formatRulesText(scoring) {
   return `${scoring.gamesPerMatch === 1 ? "1 game" : `Best of ${scoring.gamesPerMatch}`} · ${scoring.gamePointsToWin} points · margin ${scoring.winningMargin}${scoring.maxPoints ? ` · max ${scoring.maxPoints}` : " · no cap"}`;
 }
@@ -1317,8 +1354,8 @@ function renderMatchEditor(match, category, entrantNames, courtOptions, courtCon
   const firstName = entrantNames[match.t1] || "Unknown participant";
   const secondName = entrantNames[match.t2] || "Unknown participant";
   return `
-    <div class="match-editor" data-match-id="${escapeHtml(match.id)}">
-      <h4>Match ${index + 1}: ${escapeHtml(firstName)} vs ${escapeHtml(secondName)}</h4>
+    <div class="match-editor" data-match-id="${escapeHtml(match.id)}" data-match-number="${escapeHtml(TournamentModel.matchNumberOf(match) || "")}">
+      <h4><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)}${category.groups?.[match.groupId] ? ` · ${escapeHtml(category.groups[match.groupId].name)}` : isFixedLeague(category) ? " · League" : ""} · Round ${escapeHtml(match.round)}${match.leg > 1 ? ` · Leg ${escapeHtml(match.leg)}` : ""}: ${escapeHtml(firstName)} vs ${escapeHtml(secondName)}</h4>
       <div class="match-fields">
         ${renderMatchTimeField(match)}
         <label>Court<select data-field="court">${courtOptions(match.courtId)}</select></label>
@@ -1709,14 +1746,13 @@ document.getElementById("fixture-config-form").addEventListener("submit", (event
       errorElement.textContent = generated.error || "A valid schedule could not be generated.";
       return;
     }
-    const hasExistingFixtures = Object.keys(category.matches || {}).length > 0;
-    const hasRecordedResults = Object.values(category.matches || {}).some((match) =>
-      match.status === "completed" || match.status === "cancelled" || match.status === "suspended"
-      || (match.games || []).some((game) => String(game.s1 ?? "").trim() || String(game.s2 ?? "").trim())
-    );
-    if (hasExistingFixtures && !window.confirm(hasRecordedResults
-      ? "Regenerate the Fixed-Match League? This replaces fixtures, clears recorded results/statuses, and removes playoffs. The adjustment confirmation above applies to the new schedule."
-      : "Replace the existing Fixed-Match League schedule and remove the current playoff bracket?")) {
+    const reconciled = TournamentModel.reconcileMatches(
+      category.matches, generated.matches, TournamentModel.fixedMatchLogicalKey);
+    const playoffScored = Object.values(category.playoffs?.matches || {}).some(TournamentModel.matchHasScore);
+    if (reconciled.removedScored.length || playoffScored) {
+      if (!window.confirm("Regenerating would remove scored matches and/or the scored playoff bracket. Unchanged fixtures keep their match numbers and scores. Continue?")) return;
+    } else if (Object.keys(category.matches || {}).length
+        && !window.confirm("Regenerate fixtures? Unchanged fixtures keep their match numbers and scores; new fixtures receive new numbers.")) {
       return;
     }
     category.fixedLeague = {
@@ -1732,7 +1768,8 @@ document.getElementById("fixture-config-form").addEventListener("submit", (event
       rounds: generated.metadata.rounds,
       byes: generated.byes
     };
-    category.matches = Object.fromEntries(generated.matches.map((match) => [match.id, match]));
+    category.matches = reconciled.matches;
+    assignNumbersForSelectedTournament();
     category.groups = {};
     category.playoffs = {};
     category.champion = null;
@@ -1785,33 +1822,20 @@ document.getElementById("fixture-config-form").addEventListener("submit", (event
           ? { roundRobinType, matchesPerTeam: partialMatchCounts.get(group.id) }
           : {})
       };
-      schedule.matches.forEach((match) => {
-        const previousMatch = Object.values(category.matches || {}).find((existing) =>
-          existing.groupId === match.groupId
-          && existing.leg === match.leg
-          && [existing.t1, existing.t2].sort().join("|") === [match.t1, match.t2].sort().join("|")
-        );
-        matches[match.id] = match;
-        if (previousMatch) {
-          match.time = previousMatch.time || "";
-          match.courtId = previousMatch.courtId || "";
-          match.court = previousMatch.court || "";
-        }
-      });
+      schedule.matches.forEach((match) => { matches[match.id] = match; });
     });
   } catch (error) {
     errorElement.textContent = error.message;
     return;
   }
 
-  const hasExistingFixtures = Object.keys(category.fixtures || {}).length > 0
-    || Object.keys(category.matches || {}).length > 0;
-  const hasRecordedResults = Object.values(category.matches || {}).some((match) =>
-    (match.games || []).some((game) => String(game.s1 ?? "").trim() || String(game.s2 ?? "").trim())
-  );
-  if (hasExistingFixtures && !window.confirm(hasRecordedResults
-    ? "Generate a new draw? This will replace existing fixtures, clear recorded match results, and remove playoff results."
-    : "Replace the existing draw and schedule details, and remove the current playoff bracket and results?")) {
+  const reconciled = TournamentModel.reconcileMatches(
+    category.matches, Object.values(matches), TournamentModel.groupMatchLogicalKey);
+  const playoffScored = Object.values(category.playoffs?.matches || {}).some(TournamentModel.matchHasScore);
+  if (reconciled.removedScored.length || playoffScored) {
+    if (!window.confirm("Regenerating would remove scored matches and/or the scored playoff bracket. Unchanged fixtures keep their match numbers and scores. Continue?")) return;
+  } else if (Object.keys(category.matches || {}).length
+      && !window.confirm("Regenerate fixtures? Unchanged fixtures keep their match numbers and scores; new fixtures receive new numbers.")) {
     return;
   }
 
@@ -1820,7 +1844,8 @@ document.getElementById("fixture-config-form").addEventListener("submit", (event
     roundRobinType,
     groups: fixtureGroups
   };
-  category.matches = matches;
+  category.matches = reconciled.matches;
+  assignNumbersForSelectedTournament();
   category.playoffs = {};
   category.champion = null;
   errorElement.textContent = "";
@@ -2259,8 +2284,8 @@ function renderPlayoffs() {
           || (match.t2 === null && Boolean(firstId));
         const isReady = Boolean(firstId && secondId && firstId !== secondId);
         return `
-          <div class="match-editor" data-playoff-match-id="${escapeHtml(match.id)}">
-            <h4>${escapeHtml(match.title)}</h4>
+          <div class="match-editor" data-playoff-match-id="${escapeHtml(match.id)}" data-match-number="${escapeHtml(TournamentModel.matchNumberOf(match) || "")}">
+            <h4><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)} · ${escapeHtml(match.title)}</h4>
             ${isBye ? `<p class="context-text">${escapeHtml(firstId ? firstName : secondName)} receives a bye and advances.</p>` : ""}
             <p class="fixture-match"><span>${escapeHtml(firstName)}</span><strong>vs</strong><span>${escapeHtml(secondName)}</span></p>
             ${isReady ? `
@@ -2582,8 +2607,8 @@ function renderDashboardMatch(match, firstName, secondName, label, scoring) {
     : "";
   const details = [match.time, match.court].filter(Boolean).join(" · ");
   return `
-    <li class="dashboard-match">
-      <div class="dashboard-match-heading"><strong>${escapeHtml(label)}</strong><span>${status}</span></div>
+    <li class="dashboard-match" data-match-number="${escapeHtml(TournamentModel.matchNumberOf(match) || "")}">
+      <div class="dashboard-match-heading"><strong>${escapeHtml(matchCode(match))} · ${escapeHtml(label)}</strong><span>${status}</span></div>
       <p>${escapeHtml(firstName || "TBD")} vs ${escapeHtml(secondName || "TBD")}</p>
       ${score ? `<p>${escapeHtml(score)}</p>` : ""}
       ${details ? `<p class="context-text">${escapeHtml(details)}</p>` : ""}
@@ -2625,9 +2650,6 @@ document.getElementById("playoff-config-form").addEventListener("change", update
 
 document.getElementById("playoff-config-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const _cat = getSelectedCategory();
-  if (_cat && Object.values(_cat.playoffs?.matches || {}).some(m => (m.games || []).length)
-      && !window.confirm("Regenerating playoffs will replace the bracket and discard existing playoff results. Continue?")) return;
   const category = getSelectedCategory();
   const errorElement = document.getElementById("playoff-error");
   if (!category) {
@@ -2670,10 +2692,9 @@ document.getElementById("playoff-config-form").addEventListener("submit", (event
       errorElement.textContent = "At least two unique qualifiers are required.";
       return;
     }
-    const hasExistingPlayoffs = Object.keys(category.playoffs?.matches || {}).length > 0;
-    if (hasExistingPlayoffs && !window.confirm("Regenerating playoffs will replace the bracket and clear playoff scores. Continue?")) return;
     try {
-      category.playoffs = TournamentModel.generatePlayoffBracket(qualifiers, format, category.scoring);
+      if (!installPlayoffBracket(category,
+        TournamentModel.generatePlayoffBracket(qualifiers, format, category.scoring))) return;
     } catch (error) {
       errorElement.textContent = error.message;
       return;
@@ -2756,12 +2777,9 @@ document.getElementById("playoff-config-form").addEventListener("submit", (event
     return;
   }
 
-  const hasExistingPlayoffs = Object.keys(category.playoffs?.matches || {}).length > 0;
-  if (hasExistingPlayoffs && !window.confirm("Regenerating playoffs will replace the bracket and clear playoff scores. Continue?")) {
-    return;
-  }
   try {
-    category.playoffs = TournamentModel.generatePlayoffBracket(qualifiers, format, category.scoring);
+    if (!installPlayoffBracket(category,
+      TournamentModel.generatePlayoffBracket(qualifiers, format, category.scoring))) return;
   } catch (error) {
     errorElement.textContent = error.message;
     return;
@@ -3096,6 +3114,70 @@ function renderScorerManagement(data) {
   list.innerHTML = entries.join("") || "No scorer access, invitations, or requests.";
 }
 
+
+function organizerMatchSearchEntries() {
+  const tournament = getSelectedTournament();
+  if (!tournament) return [];
+  const entries = [];
+  Object.values(tournament.categories || {}).forEach((category) => {
+    const entrants = getCategoryEntrants(category);
+    const names = Object.fromEntries(entrants.map((e) => [e.id, e.name]));
+    Object.values(category.matches || {}).forEach((match) => entries.push({
+      category, match, stage: "group",
+      text: `${matchCode(match)} ${category.name} ${category.groups?.[match.groupId]?.name || "League"} Round ${match.round} Leg ${match.leg || 1} ${names[match.t1] || ""} ${names[match.t2] || ""}`,
+      label: `${matchCode(match)} · ${category.name} · ${category.groups?.[match.groupId]?.name || "League"} · Round ${match.round}${match.leg > 1 ? ` · Leg ${match.leg}` : ""}: ${names[match.t1] || "TBD"} vs ${names[match.t2] || "TBD"}`
+    }));
+    Object.values(category.playoffs?.matches || {}).forEach((match) => {
+      const first = names[TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t1)] || "TBD";
+      const second = names[TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t2)] || "TBD";
+      entries.push({
+        category, match, stage: "playoff",
+        text: `${matchCode(match)} ${category.name} ${match.title} ${first} ${second}`,
+        label: `${matchCode(match)} · ${category.name} · ${match.title}: ${first} vs ${second}`
+      });
+    });
+  });
+  return entries.sort((a, b) => (TournamentModel.matchNumberOf(a.match) || 1e9)
+    - (TournamentModel.matchNumberOf(b.match) || 1e9));
+}
+function renderOrganizerMatchSearch() {
+  const input = document.getElementById("organizer-match-search");
+  const container = document.getElementById("organizer-match-search-results");
+  if (!input || !container) return;
+  const query = input.value.trim();
+  if (!query) { container.innerHTML = ""; return; }
+  const results = organizerMatchSearchEntries().filter((entry) => matchSearchMatches(query, entry.text));
+  container.innerHTML = results.length ? `<p class="context-text">${results.length} match(es) found</p>`
+    + results.map((entry) => `<div><button class="small-btn" type="button" data-search-category="${escapeHtml(entry.category.id)}" data-search-stage="${escapeHtml(entry.stage)}" data-search-match="${escapeHtml(entry.match.id)}">${escapeHtml(entry.label)}</button></div>`).join("")
+    : `<p class="context-text">No matches found.</p>`;
+}
+document.getElementById("organizer-match-search")?.addEventListener("input", renderOrganizerMatchSearch);
+document.getElementById("organizer-match-search-results")?.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-search-match]");
+  if (!button) return;
+  selectedCategoryId = button.dataset.searchCategory;
+  persistSelection();
+  renderApplication();
+  switchV2Tab(button.dataset.searchStage === "playoff" ? "playoffs" : "fixtures");
+  const target = Array.from(document.querySelectorAll(".match-editor")).find((element) =>
+    (element.dataset.playoffMatchId || element.dataset.matchId) === button.dataset.searchMatch);
+  target?.scrollIntoView({ behavior: "smooth", block: "center" });
+});
+function applyScorerMatchSearch() {
+  const input = document.getElementById("scorer-match-search");
+  const status = document.getElementById("scorer-search-status");
+  if (!input) return;
+  const query = input.value.trim();
+  let visible = 0;
+  document.querySelectorAll("#scorer-tournaments form.scorer-match").forEach((form) => {
+    const show = matchSearchMatches(query, form.dataset.searchText || form.textContent);
+    form.hidden = !show;
+    if (show) visible += 1;
+  });
+  if (status) status.textContent = query ? `${visible} match(es) found` : "";
+}
+document.getElementById("scorer-match-search")?.addEventListener("input", applyScorerMatchSearch);
+
 function renderScorerWorkspace(data) {
   scorerWorkspace = data;
   const tournaments = Object.values(data.tournaments || {});
@@ -3112,8 +3194,9 @@ function renderScorerWorkspace(data) {
           return `
             <form class="scorer-match" data-score-tournament="${escapeHtml(tournament.id)}"
               data-score-category="${escapeHtml(category.id)}" data-score-match="${escapeHtml(match.id)}"
-              data-score-stage="${escapeHtml(match.stage)}">
-              <h3>${escapeHtml(label || "Match")}: ${escapeHtml(match.first || "TBD")} vs ${escapeHtml(match.second || "TBD")}</h3>
+              data-score-stage="${escapeHtml(match.stage)}" data-match-number="${escapeHtml(match.match_number ?? match.matchNumber ?? "")}"
+              data-search-text="${escapeHtml(`${matchCode(match)} ${category.name} ${label} ${match.first || ""} ${match.second || ""}`)}">
+              <h3><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)}${label ? ` · ${escapeHtml(label)}` : ""}: ${escapeHtml(match.first || "TBD")} vs ${escapeHtml(match.second || "TBD")}</h3>
               <p class="context-text">${escapeHtml([match.status, match.time, match.court].filter(Boolean).join(" · "))}</p>
               ${renderGameScoreRows(match, match.scoring, match.first, match.second)}
               ${match.submittedByMe ? `<p class="context-text">Your score submitted ${escapeHtml(match.submittedAt)}.</p>` : ""}
@@ -3130,10 +3213,12 @@ function renderScorerWorkspace(data) {
   `).join("") || `<p class="empty-state">No tournaments are assigned to this scorer.</p>`;
 }
 
+// (search filter reapplied in loadScorerWorkspace)
 async function loadScorerWorkspace(user, version = organizerAuthVersion) {
   const data = await supabaseAuth.getAssignedTournaments();
   if (supabaseAuth.currentUser !== user || version !== organizerAuthVersion || organizerRole !== "scorer") return;
   renderScorerWorkspace(data);
+  applyScorerMatchSearch();
   document.getElementById("scorer-status").textContent =
     `Signed in as ${user?.email || "scorer"} · ${Object.keys(data.tournaments).length} assigned tournament(s).`;
 }

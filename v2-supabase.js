@@ -151,11 +151,11 @@
           },
           async write(expectedRevision, next) {
             try {
-              await rpc("save_tournament_store", {
+              const result = await rpc("save_tournament_store", {
                 p_expected_revision: expectedRevision,
                 p_store: JSON.parse(next.payload)
               });
-              return true;
+              return result && result.store ? result : true;
             } catch (error) {
               if (error.code === "functions/aborted") return false;
               throw error;

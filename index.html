@@ -36,7 +36,7 @@
         <button id="scorer-sign-out" class="secondary-btn" type="button">Sign out</button>
         <button id="request-scorer-access" class="primary-btn" type="button" hidden>Request scorer access</button>
         <p id="scorer-error" class="form-error" role="alert"></p>
-        <div id="scorer-tournaments"></div>
+        <label>Search matches <input id="scorer-match-search" type="search" placeholder="M37 or player name"></label><p id="scorer-search-status" class="context-text" aria-live="polite"></p><div id="scorer-tournaments"></div>
       </div>
     </section>
 
@@ -339,7 +339,7 @@
         <button class="small-btn" type="button" id="add-referee">Add external referee</button>
         <button class="small-btn" type="button" id="add-player-referees">Add category players as referees</button>
         <button class="small-btn" type="button" id="auto-referees">Auto-assign referees</button></div>
-        <p id="scheduling-warnings" class="context-text"></p><div id="fixture-list" class="empty-state">Approve groups before generating fixtures.</div>
+        <p id="scheduling-warnings" class="context-text"></p><label>Search all matches in this tournament <input id="organizer-match-search" type="search" placeholder="M37 or player name"></label><div id="organizer-match-search-results" aria-live="polite"></div><div id="fixture-list" class="empty-state">Approve groups before generating fixtures.</div>
       </div>
     </section>
 
