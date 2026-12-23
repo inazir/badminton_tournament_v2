@@ -1264,10 +1264,10 @@ const disabled = false;
         return `
           <div class="game-score-row">
             <span>Game ${index + 1}</span>
-            <input type="number" min="0" step="1" data-game-index="${index}" data-game-side="1"
+            <input type="number" inputmode="numeric" min="0" step="1" data-game-index="${index}" data-game-side="1"
               value="${escapeHtml(game.s1 ?? "")}" aria-label="Game ${index + 1} score for ${escapeHtml(firstName)}" ${disabled ? "disabled" : ""}>
             <span>:</span>
-            <input type="number" min="0" step="1" data-game-index="${index}" data-game-side="2"
+            <input type="number" inputmode="numeric" min="0" step="1" data-game-index="${index}" data-game-side="2"
               value="${escapeHtml(game.s2 ?? "")}" aria-label="Game ${index + 1} score for ${escapeHtml(secondName)}" ${disabled ? "disabled" : ""}>
           </div>
         `;
