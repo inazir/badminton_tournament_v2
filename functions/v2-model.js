@@ -63,10 +63,161 @@ const TournamentModel = (() => {
           ? input.preArchiveStatus : "draft"
       } : {}),
       courts: input.courts && typeof input.courts === "object" ? input.courts : {},
+      nextMatchNumber: Number.isSafeInteger(input.nextMatchNumber) && input.nextMatchNumber >= 1 ? input.nextMatchNumber : 1,
       referees: input.referees && typeof input.referees === "object" ? input.referees : {},
       scheduling: input.scheduling && typeof input.scheduling === "object" ? input.scheduling : { matchDurationMinutes: 30, minRestMinutes: 0, warningsEnabled: true },
       categories: {}
     };
+  }
+
+
+  // Permanent tournament-wide match numbering. match_number is the persisted
+  // field name (matchNumber accepted on read for compatibility). Numbers are
+  // allocated only from the tournament counter, never from MAX(existing)+1
+  // during normal operation, so deleted numbers are never reused.
+  function matchNumberOf(match) {
+    const value = match?.match_number ?? match?.matchNumber;
+    return Number.isSafeInteger(value) && value >= 1 ? value : null;
+  }
+  function matchLabel(match) {
+    const number = typeof match === "number" ? match : matchNumberOf(match);
+    return number ? `M${number}` : "M—";
+  }
+  function allTournamentMatches(tournament) {
+    const entries = [];
+    Object.values(tournament?.categories || {}).forEach((category) => {
+      Object.values(category.matches || {}).forEach((match) => entries.push({ category, match, stage: "group" }));
+      Object.values(category.playoffs?.matches || {}).forEach((match) => entries.push({ category, match, stage: "playoff" }));
+    });
+    return entries;
+  }
+  function deterministicMatchOrder(tournament) {
+    const entries = [];
+    Object.values(tournament?.categories || {}).forEach((category, categoryIndex) => {
+      const groupOrder = new Map(Object.keys(category.groups || {}).map((id, index) => [id, index]));
+      Object.values(category.matches || {}).forEach((match, index) => entries.push({
+        category, match, stage: "group",
+        key: [categoryIndex, 0, match.round || 1, groupOrder.get(match.groupId) ?? 999, match.leg || 1, index]
+      }));
+      Object.values(category.playoffs?.matches || {}).forEach((match, index) => entries.push({
+        category, match, stage: "playoff",
+        key: [categoryIndex, 1, match.round || 1, 0, 0, index]
+      }));
+    });
+    return entries.sort((a, b) => {
+      for (let i = 0; i < a.key.length; i += 1) if (a.key[i] !== b.key[i]) return a.key[i] - b.key[i];
+      return String(a.match.id).localeCompare(String(b.match.id));
+    });
+  }
+  // Backfill/allocate missing numbers. Existing valid numbers are preserved.
+  // Duplicate/invalid numbers are repaired by allocating fresh counter values
+  // to later duplicates (first occurrence in deterministic order keeps it).
+  function assignMatchNumbers(tournament, options = {}) {
+    if (!tournament || typeof tournament !== "object") return tournament;
+    const ordered = options.backfill ? deterministicMatchOrder(tournament) : allTournamentMatches(tournament);
+    const used = new Set();
+    let maxUsed = 0;
+    ordered.forEach(({ match }) => {
+      const number = matchNumberOf(match);
+      if (number && !used.has(number)) { used.add(number); maxUsed = Math.max(maxUsed, number); }
+    });
+    let next = Number.isSafeInteger(tournament.nextMatchNumber) && tournament.nextMatchNumber >= 1
+      ? tournament.nextMatchNumber : 1;
+    // Counter repair only: never let the persisted counter reuse a live number.
+    if (next <= maxUsed) next = maxUsed + 1;
+    const seen = new Set();
+    let changed = false;
+    ordered.forEach(({ match }) => {
+      const number = matchNumberOf(match);
+      if (number && !seen.has(number)) {
+        seen.add(number);
+        if (match.match_number !== number) { match.match_number = number; changed = true; }
+        delete match.matchNumber;
+        return;
+      }
+      while (used.has(next)) next += 1;
+      match.match_number = next;
+      delete match.matchNumber;
+      used.add(next); seen.add(next); next += 1; changed = true;
+    });
+    if (tournament.nextMatchNumber !== next) { tournament.nextMatchNumber = next; changed = true; }
+    return changed;
+  }
+  function matchHasScore(match) {
+    return Boolean(match && ((match.games || []).some((game) =>
+      String(game.s1 ?? "").trim() || String(game.s2 ?? "").trim())
+      || ["completed", "cancelled", "suspended"].includes(match.status)
+      || match.scoreSubmittedBy));
+  }
+  function entrantPairKey(match) {
+    const pair = [match?.t1, match?.t2].filter((value) => typeof value === "string").sort();
+    return pair.length === 2 ? pair.join("|") : "";
+  }
+  // Reconcile regenerated fixtures with existing records by logical identity,
+  // never array position. keyFor(match, occurrence) returns the logical key;
+  // repeated identical keys are matched in round/number order.
+  function reconcileMatches(existingMatches, generatedMatches, keyFor) {
+    const existingByKey = new Map();
+    Object.values(existingMatches || {})
+      .slice()
+      .sort((a, b) => (matchNumberOf(a) || 1e9) - (matchNumberOf(b) || 1e9)
+        || (a.round || 0) - (b.round || 0) || String(a.id).localeCompare(String(b.id)))
+      .forEach((match) => {
+        const key = keyFor(match);
+        if (!key) return;
+        if (!existingByKey.has(key)) existingByKey.set(key, []);
+        existingByKey.get(key).push(match);
+      });
+    const result = {};
+    const preserved = [];
+    const added = [];
+    const usedExistingIds = new Set();
+    generatedMatches.forEach((generated) => {
+      const key = keyFor(generated);
+      const queue = key ? existingByKey.get(key) : null;
+      const existing = queue && queue.length ? queue.shift() : null;
+      if (!existing) {
+        result[generated.id] = generated;
+        added.push(generated);
+        return;
+      }
+      usedExistingIds.add(existing.id);
+      const merged = { ...existing };
+      // Schedule shape may move; identity, number, score and assignments stay.
+      merged.round = generated.round;
+      if (generated.leg !== undefined) merged.leg = generated.leg;
+      if (generated.groupId !== undefined) merged.groupId = generated.groupId;
+      if (generated.title !== undefined) merged.title = generated.title;
+      if (generated.stage !== undefined) merged.stage = generated.stage;
+      // Playoff participants are slot-defined; group/fixed orientation is
+      // preserved so entered game scores keep their meaning.
+      if (generated.title !== undefined || !entrantPairKey(existing)
+          || entrantPairKey(existing) !== entrantPairKey(generated)) {
+        merged.t1 = generated.t1;
+        merged.t2 = generated.t2;
+      }
+      result[merged.id] = merged;
+      preserved.push(merged);
+    });
+    const removed = Object.values(existingMatches || {}).filter((match) => !usedExistingIds.has(match.id));
+    return {
+      matches: result,
+      preserved,
+      added,
+      removed,
+      removedScored: removed.filter(matchHasScore)
+    };
+  }
+  function groupMatchLogicalKey(match) {
+    const pair = entrantPairKey(match);
+    return pair ? `group|${match.groupId || ""}|${match.leg || 1}|${pair}` : "";
+  }
+  function fixedMatchLogicalKey(match) {
+    const pair = entrantPairKey(match);
+    return pair ? `league|${pair}` : "";
+  }
+  function playoffMatchLogicalKey(match) {
+    return match?.id ? `playoff|${match.id}` : "";
   }
 
   function createCategory(input = {}) {
@@ -2123,6 +2274,15 @@ const TournamentModel = (() => {
     fixedLeagueLimits,
     createId,
     createTournament,
+    matchNumberOf,
+    matchLabel,
+    allTournamentMatches,
+    assignMatchNumbers,
+    matchHasScore,
+    reconcileMatches,
+    groupMatchLogicalKey,
+    fixedMatchLogicalKey,
+    playoffMatchLogicalKey,
     createCategory,
     createParticipant,
     createTeam,

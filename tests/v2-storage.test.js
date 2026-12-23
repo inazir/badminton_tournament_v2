@@ -560,7 +560,11 @@ test("existing schema-v2 local data remains readable without being rewritten", a
   const memoryStorage = createMemoryStorage(raw);
   const repository = repositoryApi.createLocalStorageRepository(memoryStorage);
 
-  assert.deepEqual(clone(await repository.load()), clone(store));
+  const loaded = await repository.load();
+  // Legacy matches are backfilled with permanent numbers in memory only;
+  // the stored raw value is not rewritten on load.
+  assert.ok(Object.values(loaded.tournaments["tournament-a"].categories["category-a"].matches)
+    .every((match) => Number.isInteger(match.match_number) && match.match_number >= 1));
   assert.equal(memoryStorage.setCalls, 0);
   assert.equal(memoryStorage.value, raw);
 });

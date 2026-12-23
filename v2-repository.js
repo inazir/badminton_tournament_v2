@@ -50,9 +50,11 @@ const TournamentRepository = (() => {
         const payload = JSON.stringify(store);
         const saved = await transport.write(expected, { revision: expected + 1, payload });
         if (!saved) throw new Error("Cloud data changed on another device. Reload before retrying.");
-        revision = expected + 1;
-        persistedStore = JSON.parse(payload);
-        return new Date().toISOString();
+        revision = Number.isSafeInteger(saved.revision) ? saved.revision : expected + 1;
+        const adoptedStore = saved.store ? JSON.parse(JSON.stringify(saved.store)) : JSON.parse(payload);
+        TournamentStorage.validateStore(adoptedStore);
+        persistedStore = JSON.parse(JSON.stringify(adoptedStore));
+        return { savedAt: new Date().toISOString(), store: adoptedStore };
       },
       async exportBackup() {
         if (revision === null) throw new Error("Load cloud data before exporting.");
@@ -60,8 +62,8 @@ const TournamentRepository = (() => {
       },
       async importBackup(text) {
         const store = TournamentStorage.parseBackup(text);
-        await repository.save(store);
-        return store;
+        const result = await repository.save(store);
+        return result.store || store;
       },
       async mergeLocal(localStore) {
         if (revision === null) throw new Error("Load cloud data before importing.");
@@ -71,8 +73,8 @@ const TournamentRepository = (() => {
         );
         if (duplicates.length) throw new Error("Local and cloud data contain matching tournament IDs; no data was imported.");
         const merged = { tournaments: { ...persistedStore.tournaments, ...localStore.tournaments } };
-        await repository.save(merged);
-        return merged;
+        const result = await repository.save(merged);
+        return result.store || merged;
       },
       getRevision() { return revision; },
       subscribe(onChange, onError) {

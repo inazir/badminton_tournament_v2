@@ -12,6 +12,8 @@ const TournamentCsv = (() => {
     "rank",
     "entrant_1",
     "entrant_2",
+    "match_number",
+    "match_code",
     "match_label",
     "round",
     "leg",
@@ -83,6 +85,8 @@ const TournamentCsv = (() => {
       group_name: groupName,
       entrant_1: firstName,
       entrant_2: secondName,
+      match_number: TournamentModel.matchNumberOf(match) ?? "",
+      match_code: TournamentModel.matchLabel(match),
       match_label: label,
       round: match.round,
       leg: match.leg,
@@ -106,6 +110,7 @@ const TournamentCsv = (() => {
     if (!tournament || typeof tournament.name !== "string" || !tournament.categories) {
       throw new TypeError("A valid tournament is required for CSV export.");
     }
+    TournamentModel.assignMatchNumbers(tournament);
     currentReferees = tournament.referees || {};
     const rows = [];
     Object.values(tournament.categories).forEach((category) => {
@@ -169,7 +174,7 @@ const TournamentCsv = (() => {
           });
         });
       });
-      Object.values(category.matches || {}).forEach((match) => {
+      Object.values(category.matches || {}).slice().sort((a,b)=>(TournamentModel.matchNumberOf(a)||1e9)-(TournamentModel.matchNumberOf(b)||1e9)).forEach((match) => {
         const group = category.groups[match.groupId];
         const label = `Round ${match.round}${match.leg > 1 ? ` · Leg ${match.leg}` : ""}`;
         rows.push(matchRow(
@@ -183,7 +188,7 @@ const TournamentCsv = (() => {
             ? "League" : group ? group.name : ""
         ));
       });
-      Object.values(category.playoffs?.matches || {}).forEach((match) => {
+      Object.values(category.playoffs?.matches || {}).slice().sort((a,b)=>(TournamentModel.matchNumberOf(a)||1e9)-(TournamentModel.matchNumberOf(b)||1e9)).forEach((match) => {
         const firstId = TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t1);
         const secondId = TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t2);
         rows.push(matchRow(
@@ -393,7 +398,7 @@ const TournamentFixturePdf = (() => {
       }).join("");
       return `
         <tr class="fixture-row" data-match-id="${escapeHtml(match.id || "")}">
-          <td class="match-number">${sequence.value++}</td>
+          <td class="match-number">${escapeHtml(TournamentModel.matchLabel(match))}</td>
           <td class="stage-cell">${escapeHtml(stage)}</td>
           <td class="participant-cell">${escapeHtml(names[firstId] || "TBD")}</td>
           <td class="participant-cell">${escapeHtml(names[secondId] || "TBD")}</td>
@@ -492,6 +497,7 @@ const TournamentFixturePdf = (() => {
   }
 
   function toHtml(tournament, categoryId = null) {
+    TournamentModel.assignMatchNumbers(tournament);
     const selectedCategory = categoryFor(tournament, categoryId);
     const categories = selectedCategory
       ? [selectedCategory]
