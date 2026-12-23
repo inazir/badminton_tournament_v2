@@ -1,11 +1,19 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=match1"></head><body>
+<meta name="theme-color" content="#073b30">
+<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=court1"></head><body class="public-page">
 <main style="max-width:900px;margin:auto;padding:16px"><h1 id="title">Public tournament</h1>
 <p id="updated" class="context-text"></p><div id="content">Loading…</div></main>
-<script src="supabase-config.js?v=match1"></script>
+<script src="supabase-config.js"></script>
 <script>
 const id=new URLSearchParams(location.search).get("t");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let lastHtml="";
+function match(m){
+ const code=m.match_code||(m.match_number?`M${m.match_number}`:"");
+ const side=k=>`<div class="pm-side"><span>${esc(m[k]||"TBD")}</span><span class="pm-score">${(m.games||[]).map(g=>`<b>${esc(g[k])}</b>`).join("")}</span></div>`;
+ const info=[m.group,m.stageLabel||m.stage,m.time&&`proposed ${m.time}`,m.court].filter(Boolean).join(" · ");
+ return `<li class="pm${m.status==="in-progress"?" live":""}"><div class="pm-top"><span><strong class="match-code">${esc(code)}</strong> ${esc(info)}</span><span class="pm-status">${esc(String(m.status||"").replace(/-/g," "))} ${esc(m.resultType&&m.resultType!=="normal"?m.resultType:"")}</span></div>${side("first")}${side("second")}</li>`;
+}
 async function load(){
  if(!id){document.getElementById("content").textContent="No tournament specified.";return;}
  try{
@@ -15,16 +23,23 @@ async function load(){
   if(!r.ok)throw new Error(r.status);
   const rows=await r.json();
   if(!rows.length){document.getElementById("content").textContent="This tournament is not published or is unavailable.";return;}
-  const d=rows[0].data;
+ const d=rows[0].data;
   document.getElementById("title").textContent=d.name||"Tournament";
   document.getElementById("updated").textContent="Last updated "+new Date(rows[0].updated_at).toLocaleString()+" · Proposed times are informational only.";
-  document.getElementById("content").innerHTML=(d.categories||[]).map(c=>`
+  const html=(d.categories||[]).map(c=>`
    <section class="card"><h2>${esc(c.name)}</h2>
-   ${(c.groups||[]).map(g=>`<h3>${esc(g.name)} standings</h3><table><thead><tr><th>#</th><th>Entrant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>MP</th><th>PF</th><th>PA</th><th>PD</th></tr></thead>
-   <tbody>${(g.standings||[]).map(s=>`<tr><td>${esc(s.rank)}</td><td>${esc(s.name)}</td><td>${esc(s.played)}</td><td>${esc(s.wins)}</td><td>${esc(s.draws)}</td><td>${esc(s.losses)}</td><td>${esc(s.matchPoints)}</td><td>${esc(s.pointsFor)}</td><td>${esc(s.pointsAgainst)}</td><td>${esc(s.pointDifference)}</td></tr>`).join("")}</tbody></table>`).join("")}
-   <h3>Fixtures</h3><ul>${(c.matches||[]).map(m=>`<li><strong>${esc(m.match_code||(m.match_number?`M${m.match_number}`:""))}</strong> ${esc(c.name||"")} · ${esc(m.first||"")} vs ${esc(m.second||"")} — ${esc(m.stageLabel||m.stage||"")} ${esc(m.status||"")} ${esc(m.resultType||"")} ${esc((m.games||[]).map(g=>`${g.first}-${g.second}`).join(", "))} ${m.time?`· proposed ${esc(m.time)}`:""} ${m.court?`· ${esc(m.court)}`:""}</li>`).join("")}</ul>
-   ${c.champion?`<p><strong>Champion: ${esc(c.champion)}</strong></p>`:""}
+   ${c.champion?`<p class="champion-banner">Champion: ${esc(c.champion)}</p>`:""}
+   ${(c.groups||[]).map(g=>`<h3>${esc(g.name)} standings</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Entrant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>MP</th><th>PF</th><th>PA</th><th>PD</th></tr></thead>
+   <tbody>${(g.standings||[]).map(s=>`<tr><td>${esc(s.rank)}</td><td>${esc(s.name)}</td><td>${esc(s.played)}</td><td>${esc(s.wins)}</td><td>${esc(s.draws)}</td><td>${esc(s.losses)}</td><td>${esc(s.matchPoints)}</td><td>${esc(s.pointsFor)}</td><td>${esc(s.pointsAgainst)}</td><td>${esc(s.pointDifference)}</td></tr>`).join("")}</tbody></table></div>`).join("")}
+   <h3>Fixtures</h3><ul class="match-list">${(c.matches||[]).map(match).join("")}</ul>
    </section>`).join("");
+  // Redraw only on real changes, so scroll positions survive the 15s poll.
+  if(html!==lastHtml){
+   const box=document.getElementById("content");
+   const left=[...box.querySelectorAll(".table-wrap")].map(e=>e.scrollLeft);
+   box.innerHTML=lastHtml=html;
+   box.querySelectorAll(".table-wrap").forEach((e,i)=>e.scrollLeft=left[i]||0);
+  }
  }catch(e){/* keep existing content on transient error */}
 }
 load(); setInterval(load,15000);
