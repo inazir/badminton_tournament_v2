@@ -285,6 +285,7 @@ function saveV2State() {
 }
 
 function guardApplicationActions(event) {
+  if (event.type === "click" && event.target.closest("#home-link")) return;
   if (event.type === "click" && event.target.closest("a[download]")) return;
   if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
@@ -336,20 +337,21 @@ function renderTournaments() {
       ? "No tournaments configured yet." : "No active tournaments.";
   } else {
     container.className = "";
-    container.innerHTML = active.map((tournament) => `
-    <article class="list-item ${tournament.id === selectedTournamentId ? "selected" : ""}" data-tournament-id="${escapeHtml(tournament.id)}">
-      <h3>${escapeHtml(tournament.name)}</h3>
+    container.innerHTML = active.map((tournament) => {
+      const selected = tournament.id === selectedTournamentId;
+      return `
+    <article class="list-item selectable ${selected ? "selected" : ""}" data-tournament-id="${escapeHtml(tournament.id)}">
+      <h3><button class="card-select" type="button" data-action="select" data-id="${escapeHtml(tournament.id)}" aria-pressed="${selected}">${escapeHtml(tournament.name)}</button>${selected ? ` <span class="active-badge">✓ Active</span>` : ""}</h3>
       <p>${escapeHtml(tournament.status)} | ${escapeHtml(formatDateRange(tournament))}</p>
       ${tournament.description ? `<p>${escapeHtml(tournament.description)}</p>` : ""}
       <div class="list-actions">
-        <button class="small-btn" type="button" data-action="select" data-id="${escapeHtml(tournament.id)}">Select</button>
         <button class="small-btn" type="button" data-action="edit" data-id="${escapeHtml(tournament.id)}">Edit</button>
         <button class="small-btn" type="button" data-action="export-fixtures-pdf" data-id="${escapeHtml(tournament.id)}">Save tournament PDF</button>
         ${tournament.status === "published" ? `<button class="small-btn" type="button" data-action="copy-public-link" data-id="${escapeHtml(tournament.id)}">Copy public link</button>` : ""}
         <button class="small-btn" type="button" data-action="archive" data-id="${escapeHtml(tournament.id)}">Archive</button>
       </div>
     </article>
-  `).join("");
+  `; }).join("");
   }
 
   if (archivedContainer) {
@@ -526,6 +528,11 @@ function tournamentCourtName(tournament, courtId) {
   return courtId ? tournament?.courts?.[courtId]?.name || "" : "";
 }
 
+document.getElementById("home-link")?.addEventListener("click", () => {
+  // In scorer mode the organizer tabs stay hidden; the title only scrolls up.
+  if (!document.body.classList.contains("scorer-mode")) switchV2Tab("tournaments");
+  window.scrollTo({ top: 0, left: 0 });
+});
 document.querySelectorAll(".v2-nav button").forEach((button) => {
   button.addEventListener("click", () => {
     switchV2Tab(button.dataset.tab);
@@ -657,14 +664,15 @@ function handleTournamentListClick(event) {
   if (button.dataset.action === "edit") {
     openTournamentForm(tournament);
   } else if (button.dataset.action === "select") {
-    selectedTournamentId = tournament.id; persistSelection();
-    selectedCategoryId = null;
-    renderTournaments();
-    renderParticipants();
-    renderGroups();
-    renderFixtures();
-    renderStandings();
-    renderPlayoffs();
+    if (tournament.status === "archived") return;
+    if (selectedTournamentId !== tournament.id) {
+      selectedTournamentId = tournament.id;
+      selectedCategoryId = null;
+    }
+    persistSelection();
+    renderApplication();
+    document.querySelector(`#tournament-list [data-action="select"][data-id="${CSS.escape(tournament.id)}"]`)
+      ?.focus({ preventScroll: true });
   }
 }
 
@@ -719,6 +727,7 @@ function closeCategoryForm() {
 }
 
 function renderCategories() {
+  renderSettingsSelectors();
   const tournament = getSelectedTournament();
   const container = document.getElementById("category-list");
   const context = document.getElementById("category-context");
@@ -739,17 +748,18 @@ function renderCategories() {
   }
 
   container.className = "";
-  container.innerHTML = categories.map((category) => `
-    <article class="list-item">
-      <h3>${escapeHtml(category.name)}</h3>
+  container.innerHTML = categories.map((category) => {
+    const selected = category.id === selectedCategoryId;
+    return `
+    <article class="list-item selectable ${selected ? "selected" : ""}" data-category-card-id="${escapeHtml(category.id)}">
+      <h3><button class="card-select" type="button" data-category-action="select" data-category-id="${escapeHtml(category.id)}" aria-pressed="${selected}">${escapeHtml(category.name)}</button>${selected ? ` <span class="active-badge">✓ Active</span>` : ""}</h3>
       <p>${category.type === "doubles" ? "Doubles" : "Singles"} | ${escapeHtml(categoryFormatLabel(category))} | ${category.locked ? "Locked" : "Open"}</p>
       <div class="list-actions">
-        <button class="small-btn" type="button" data-category-action="select" data-category-id="${escapeHtml(category.id)}">Select</button>
         <button class="small-btn" type="button" data-category-action="edit" data-category-id="${escapeHtml(category.id)}">Edit</button>
         <button class="small-btn" type="button" data-category-action="export-fixtures-pdf" data-category-id="${escapeHtml(category.id)}">Save fixture PDF</button>
       </div>
     </article>
-  `).join("");
+  `; }).join("");
 }
 
 document.getElementById("new-category").addEventListener("click", () => openCategoryForm());
@@ -818,7 +828,8 @@ document.getElementById("category-form").addEventListener("submit", (event) => {
       existingCategory.fixedLeague = null;
     }
   } else {
-    const category = TournamentModel.createCategory({ name, type, format, matchesPerEntrant });
+    const category = TournamentModel.createCategory({ name, type, format, matchesPerEntrant,
+      tournamentTieBreakers: TournamentModel.tournamentTieBreakers(tournament) });
     tournament.categories[category.id] = category;
   }
 
@@ -847,13 +858,115 @@ document.getElementById("category-list").addEventListener("click", (event) => {
   if (button.dataset.categoryAction === "edit") {
     openCategoryForm(category);
   } else if (button.dataset.categoryAction === "select") {
-    selectedCategoryId = category.id; persistSelection();
-    renderParticipants();
-    renderGroups();
-    renderFixtures();
-    renderStandings();
-    renderPlayoffs();
+    selectedCategoryId = category.id;
+    persistSelection();
+    renderApplication();
+    document.querySelector(`#category-list [data-category-action="select"][data-category-id="${CSS.escape(category.id)}"]`)
+      ?.focus({ preventScroll: true });
   }
+});
+
+function renderSettingsSelectors() {
+  const tournamentSelect = document.getElementById("settings-tournament");
+  const categorySelect = document.getElementById("settings-category");
+  if (!tournamentSelect || !categorySelect) return;
+  const active = Object.values(v2Store.tournaments || {})
+    .filter((tournament) => tournament.status !== "archived");
+  tournamentSelect.innerHTML = `<option value="">Select tournament</option>${active.map((tournament) =>
+    `<option value="${escapeHtml(tournament.id)}">${escapeHtml(tournament.name)}</option>`).join("")}`;
+  tournamentSelect.value = active.some((tournament) => tournament.id === selectedTournamentId)
+    ? selectedTournamentId : "";
+  tournamentSelect.disabled = active.length === 0;
+  const tournament = getSelectedTournament();
+  const categories = tournament ? Object.values(tournament.categories || {}) : [];
+  categorySelect.innerHTML = `<option value="">${tournament ? "Select category" : "Select tournament first"}</option>${categories.map((category) =>
+    `<option value="${escapeHtml(category.id)}">${escapeHtml(category.name)}</option>`).join("")}`;
+  categorySelect.value = categories.some((category) => category.id === selectedCategoryId)
+    ? selectedCategoryId : "";
+  categorySelect.disabled = !tournament || categories.length === 0;
+}
+
+function settingsHasUnsavedEdits() {
+  const tournament = getSelectedTournament();
+  if (tournament) {
+    const tournamentOrder = TournamentModel.tournamentTieBreakers(tournament);
+    if ([0, 1, 2, 3, 4].some((index) =>
+      document.getElementById(`tournament-tie-breaker-${index + 1}`)?.value
+        !== tournamentOrder[index])) return true;
+  }
+  const category = getSelectedCategory();
+  if (!category) return false;
+  const scoring = category.scoring || {};
+  const value = (id) => document.getElementById(id).value;
+  const num = (id) => Number(value(id));
+  const optionalNum = (id) => value(id).trim() ? Number(value(id)) : null;
+  if (num("game-points-to-win") !== scoring.gamePointsToWin
+      || num("games-per-match") !== scoring.gamesPerMatch
+      || num("winning-margin") !== scoring.winningMargin
+      || optionalNum("maximum-points") !== (scoring.maxPoints ?? null)
+      || num("win-points") !== scoring.winPoints
+      || num("draw-points") !== scoring.drawPoints
+      || num("loss-points") !== scoring.lossPoints) return true;
+  for (const stage of TournamentModel.scoringStages) {
+    const format = TournamentModel.scoringForStage(scoring, stage);
+    if (num(`stage-${stage}-games`) !== ([1, 3].includes(format.gamesPerMatch) ? format.gamesPerMatch : 3)
+        || num(`stage-${stage}-target`) !== format.gamePointsToWin
+        || num(`stage-${stage}-margin`) !== Math.max(1, format.winningMargin)
+        || optionalNum(`stage-${stage}-max`) !== (format.maxPoints ?? null)) return true;
+  }
+  const defaultTieBreakers = scoring.policyVersion === 2
+    ? TournamentModel.defaultTieBreakers()
+    : TournamentModel.legacyTieBreakers();
+  const tieBreakers = scoring.tieBreakers || defaultTieBreakers;
+  if ([0, 1, 2, 3, 4].some((index) => value(`tie-breaker-${index + 1}`) !== (tieBreakers[index] ?? ""))) return true;
+  if (scoring.policyVersion === 2
+      && document.getElementById("use-tournament-tie-breakers").checked
+        !== (TournamentModel.tieBreakerSource(scoring) === "tournament")) return true;
+  const playoffFormat = ["single-elimination", "semifinal", "semifinal-third-place", "quarterfinal", "top-4"]
+    .includes(category.playoffFormat) ? category.playoffFormat : "single-elimination";
+  return num("qualifying-positions") !== category.qualification?.qualifyingPositions
+    || value("playoff-format") !== playoffFormat;
+}
+
+function confirmSettingsSwitch() {
+  if (!settingsHasUnsavedEdits()) return true;
+  const tournament = getSelectedTournament();
+  const category = getSelectedCategory();
+  return window.confirm(
+    `You have unsaved Settings edits for ${tournament.name}${category ? ` / ${category.name}` : ""}. Switch anyway and discard them?`);
+}
+
+document.getElementById("settings-tournament")?.addEventListener("change", (event) => {
+  const nextId = event.target.value || null;
+  const next = nextId ? v2Store.tournaments[nextId] : null;
+  if (nextId === selectedTournamentId || (nextId && (!next || next.status === "archived"))) {
+    renderSettingsSelectors();
+    return;
+  }
+  if (!confirmSettingsSwitch()) {
+    renderSettingsSelectors();
+    return;
+  }
+  selectedTournamentId = nextId;
+  selectedCategoryId = null;
+  persistSelection();
+  renderApplication();
+});
+
+document.getElementById("settings-category")?.addEventListener("change", (event) => {
+  const nextId = event.target.value || null;
+  const tournament = getSelectedTournament();
+  if (nextId === selectedCategoryId || (nextId && !tournament?.categories?.[nextId])) {
+    renderSettingsSelectors();
+    return;
+  }
+  if (!confirmSettingsSwitch()) {
+    renderSettingsSelectors();
+    return;
+  }
+  selectedCategoryId = nextId;
+  persistSelection();
+  renderApplication();
 });
 
 function getSelectedCategory() {
@@ -1865,6 +1978,166 @@ document.getElementById("fixture-config-form").addEventListener("submit", (event
   saveV2State();
 });
 
+const tieBreakerLabels = {
+  matchPoints: "Match points",
+  pointDifference: "Rally-point difference",
+  headToHead: "Head-to-head",
+  pointsScored: "Total rally points",
+  matchWins: "Wins"
+};
+
+function fillTieBreakerSelects(prefix, order, options, disabled) {
+  options.forEach(([value], index) => {
+    const select = document.getElementById(`${prefix}-${index + 1}`);
+    if (!select) return;
+    select.innerHTML = options.map(([optionValue, optionLabel]) =>
+      `<option value="${optionValue}">${optionLabel}</option>`).join("");
+    select.value = order[index];
+    select.dataset.previousValue = order[index];
+    select.disabled = disabled(index);
+  });
+}
+
+function policyTwoTieBreakerOptions() {
+  return TournamentModel.defaultTieBreakers()
+    .map((value) => [value, tieBreakerLabels[value]]);
+}
+
+function readTieBreakerSelects(prefix) {
+  return Array.from({ length: 5 }, (_, index) =>
+    document.getElementById(`${prefix}-${index + 1}`).value);
+}
+
+// Choosing a criterion that is already used at another priority swaps the
+// two priorities instead of creating a duplicate.
+function swapTieBreakerSelection(prefix, select) {
+  const previous = select.dataset.previousValue;
+  const chosen = select.value;
+  if (previous && chosen !== previous) {
+    for (let index = 1; index <= 5; index += 1) {
+      const other = document.getElementById(`${prefix}-${index}`);
+      if (other && other !== select && other.value === chosen) {
+        other.value = previous;
+        other.dataset.previousValue = previous;
+        break;
+      }
+    }
+  }
+  select.dataset.previousValue = chosen;
+}
+
+for (const prefix of ["tie-breaker", "tournament-tie-breaker"]) {
+  for (let index = 2; index <= 5; index += 1) {
+    document.getElementById(`${prefix}-${index}`)?.addEventListener("change", (event) => {
+      if (prefix === "tie-breaker"
+          && getSelectedCategory()?.scoring.policyVersion !== 2) return;
+      swapTieBreakerSelection(prefix, event.target);
+    });
+  }
+}
+
+document.getElementById("use-tournament-tie-breakers")?.addEventListener("change", (event) => {
+  const category = getSelectedCategory();
+  const tournament = getSelectedTournament();
+  if (!category || category.scoring.policyVersion !== 2) return;
+  const useDefault = event.target.checked;
+  if (useDefault && tournament) {
+    fillTieBreakerSelects("tie-breaker",
+      TournamentModel.tournamentTieBreakers(tournament),
+      policyTwoTieBreakerOptions(), () => true);
+  } else {
+    for (let index = 2; index <= 5; index += 1) {
+      document.getElementById(`tie-breaker-${index}`).disabled = false;
+    }
+    document.getElementById("tie-breaker-1").disabled = true;
+  }
+});
+
+function renderTournamentTieBreakers() {
+  const tournament = getSelectedTournament();
+  const form = document.getElementById("tournament-tie-breaker-form");
+  const context = document.getElementById("tournament-tie-breaker-context");
+  if (!form || !context) return;
+  form.hidden = !tournament;
+  if (!tournament) {
+    context.textContent = "Select a tournament first.";
+    return;
+  }
+  const followers = Object.values(tournament.categories || {})
+    .filter((category) => TournamentModel.categoryUsesTournamentTieBreakers(category));
+  context.textContent = `Default for ${tournament.name}: ${followers.length} `
+    + `categor${followers.length === 1 ? "y follows" : "ies follow"} it`
+    + `${followers.length ? ` (${followers.map((category) => category.name).join(", ")})` : ""}.`;
+  fillTieBreakerSelects("tournament-tie-breaker",
+    TournamentModel.tournamentTieBreakers(tournament),
+    policyTwoTieBreakerOptions(), (index) => index === 0);
+}
+
+// Standings order, unresolved tie blocks and the qualifier cut for every
+// scope of a category; used to tell whether a tie-breaker change can move
+// standings/qualifiers (and therefore must clear an existing bracket).
+function categoryRankingSnapshot(category) {
+  const positions = category.qualification?.qualifyingPositions || 0;
+  const scopes = TournamentModel.isFixedLeagueCategory(category)
+    ? [null]
+    : Object.values(category.groups || {});
+  const snapshotScopes = scopes.length ? scopes : [null];
+  return JSON.stringify(snapshotScopes.map((group) => {
+    const standings = TournamentModel.calculateStandings(category, group);
+    return {
+      groupId: group ? group.id : null,
+      order: standings.map((entry) => entry.id),
+      ties: TournamentModel.getStandingsTieGroups(category, group)
+        .map((tie) => ({ ids: tie.entrantIds.slice().sort(), resolved: tie.resolved })),
+      qualifiers: standings.slice(0, positions).map((entry) => entry.id)
+    };
+  }));
+}
+
+function rankingChangesWithScoring(category, scoring) {
+  const before = categoryRankingSnapshot(category);
+  const tentative = JSON.parse(JSON.stringify(category));
+  tentative.scoring = JSON.parse(JSON.stringify(scoring));
+  return categoryRankingSnapshot(tentative) !== before;
+}
+
+document.getElementById("tournament-tie-breaker-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const tournament = getSelectedTournament();
+  const errorElement = document.getElementById("tournament-tie-breaker-error");
+  if (!tournament) return;
+  const order = readTieBreakerSelects("tournament-tie-breaker");
+  if (!TournamentModel.isValidTieBreakerOrder(order)) {
+    errorElement.textContent = "Choose each tie-breaker exactly once, with match points first.";
+    return;
+  }
+  const affected = TournamentModel.tournamentTieBreakerFollowers(tournament, order);
+  if (!affected.length) {
+    errorElement.textContent = "That is already the tournament default for every following category.";
+    return;
+  }
+  const clearing = affected.filter((category) =>
+    Object.keys(category.playoffs?.matches || {}).length > 0
+    && rankingChangesWithScoring(category, { ...category.scoring, tieBreakers: order }));
+  const message = `Save this tie-breaker default for ${tournament.name}? `
+    + `Affected categories: ${affected.map((category) => category.name).join(", ")}.`
+    + (clearing.length
+      ? ` Standings or qualifiers change in ${clearing.map((category) => category.name).join(", ")}, `
+        + "so their current playoff brackets and results will be cleared."
+      : "");
+  if (!window.confirm(message)) return;
+  TournamentModel.applyTournamentTieBreakers(tournament, order);
+  clearing.forEach((category) => {
+    category.playoffs = {};
+    category.champion = null;
+  });
+  errorElement.textContent = "";
+  renderFixtures();
+  renderStandings();
+  renderPlayoffs();
+  saveV2State();
+});
+
 function renderStandings() {
   const tournament = getSelectedTournament();
   const category = getSelectedCategory();
@@ -1873,6 +2146,7 @@ function renderStandings() {
   const form = document.getElementById("scoring-form");
   const championBanner = document.getElementById("league-champion-banner");
 
+  renderTournamentTieBreakers();
   if (!tournament || !category) {
     context.textContent = "Select a category first.";
     document.getElementById("settings-context").textContent = "Select a category first.";
@@ -1928,21 +2202,28 @@ function renderStandings() {
       : ""}
     ${leagueTie ? renderTieResolutionForm("league", null, leagueTie) : ""}`;
   const policyTwo = category.scoring.policyVersion === 2;
+  const useTournamentDefault = policyTwo
+    && TournamentModel.tieBreakerSource(category.scoring) === "tournament";
+  const effectiveOrder = policyTwo
+    ? TournamentModel.effectiveTieBreakers(category.scoring)
+    : TournamentModel.legacyTieBreakers();
   document.getElementById("scoring-policy-note").textContent = policyTwo
-    ? "Scoring policy v2: win 2, draw 1, loss 0. Tie-breakers: match points, rally-point difference, head-to-head (two entrants only), total rally points, wins, then manual resolution."
+    ? `Scoring policy v2: win 2, draw 1, loss 0. Tie-breakers: `
+      + `${effectiveOrder.map((key) => tieBreakerLabels[key].toLowerCase()).join(", ")}, `
+      + `then manual resolution. Head-to-head applies only when exactly two entrants `
+      + `are tied at that step. Order source: `
+      + `${useTournamentDefault ? "tournament default" : "this category"}.`
     : "This existing category uses its saved legacy scoring policy. Historical standings will not change unless you explicitly adopt policy v2.";
   document.getElementById("adopt-scoring-policy").hidden = policyTwo;
   ["win-points", "draw-points", "loss-points"].forEach((id) => {
     document.getElementById(id).disabled = policyTwo;
   });
+  const useDefaultCheckbox = document.getElementById("use-tournament-tie-breakers");
+  useDefaultCheckbox.checked = useTournamentDefault;
+  useDefaultCheckbox.disabled = !policyTwo;
+  useDefaultCheckbox.closest("label").hidden = !policyTwo;
   const tieBreakerOptions = policyTwo
-    ? [
-      ["matchPoints", "Match points"],
-      ["pointDifference", "Rally-point difference"],
-      ["headToHead", "Head-to-head"],
-      ["pointsScored", "Total rally points"],
-      ["matchWins", "Wins"]
-    ]
+    ? policyTwoTieBreakerOptions()
     : [
       ["matchPoints", "Match points"],
       ["matchWins", "Match wins"],
@@ -1952,14 +2233,11 @@ function renderStandings() {
     ];
   const tieBreakers = category.scoring.tieBreakers
     || tieBreakerOptions.map(([value]) => value);
-  tieBreakerOptions.forEach(([value, label], index) => {
-    const select = document.getElementById(`tie-breaker-${index + 1}`);
-    select.innerHTML = tieBreakerOptions.map(([optionValue, optionLabel]) =>
-      `<option value="${optionValue}">${optionLabel}</option>`
-    ).join("");
-    select.value = tieBreakers[index];
-    select.disabled = policyTwo;
-  });
+  // Policy v2: match points is fixed first; the other priorities are
+  // editable unless the category follows the tournament default.
+  // Legacy categories keep their saved order display unchanged.
+  fillTieBreakerSelects("tie-breaker", tieBreakers, tieBreakerOptions,
+    (index) => policyTwo && (index === 0 || useTournamentDefault));
   const groups = Object.values(category.groups || {});
   const qualifierIds = new Set(category.playoffs?.qualifierIds || []);
 
@@ -2147,7 +2425,18 @@ document.getElementById("scoring-form").addEventListener("submit", (event) => {
     values.winPoints = 2;
     values.drawPoints = 1;
     values.lossPoints = 0;
-    values.tieBreakers = ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"];
+    const tournament = getSelectedTournament();
+    if (document.getElementById("use-tournament-tie-breakers").checked) {
+      values.tieBreakers = TournamentModel.tournamentTieBreakers(tournament);
+      // Preserve a missing source (meaning tournament default) on save;
+      // only an explicit category-owned order is materialised, and
+      // switching back from it records the tournament source explicitly.
+      if (category.scoring.tieBreakerSource !== undefined) {
+        values.tieBreakerSource = "tournament";
+      }
+    } else {
+      values.tieBreakerSource = "category";
+    }
   }
   const validationError = TournamentModel.validateScoringConfig(values);
   if (validationError) {
@@ -2160,12 +2449,13 @@ document.getElementById("scoring-form").addEventListener("submit", (event) => {
     .some((key) => oldScoring[key] !== values[key])
     || JSON.stringify(oldScoring.stageFormats || null) !== JSON.stringify(values.stageFormats);
   const defaultTieBreakers = oldScoring.policyVersion === 2
-    ? ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"]
-    : ["matchPoints", "matchWins", "gameDifference", "pointDifference", "pointsScored"];
+    ? TournamentModel.defaultTieBreakers()
+    : TournamentModel.legacyTieBreakers();
   const oldTieBreakers = oldScoring.tieBreakers || defaultTieBreakers;
+  const tieBreakersChanged =
+    JSON.stringify(oldTieBreakers) !== JSON.stringify(values.tieBreakers);
   const matchPointsChanged = ["winPoints", "drawPoints", "lossPoints"]
-    .some((key) => oldScoring[key] !== values[key])
-    || JSON.stringify(oldTieBreakers) !== JSON.stringify(values.tieBreakers);
+    .some((key) => oldScoring[key] !== values[key]);
   const hasSavedScores = Object.values(category.matches || {}).some((match) =>
     (match.games || []).length > 0 || match.legacySingleGame
   );
@@ -2184,7 +2474,8 @@ document.getElementById("scoring-form").addEventListener("submit", (event) => {
     });
     category.playoffs = {};
     category.champion = null;
-  } else if (hasPlayoffBracket && (gameRulesChanged || matchPointsChanged)) {
+  } else if (hasPlayoffBracket && (gameRulesChanged || matchPointsChanged
+      || (tieBreakersChanged && rankingChangesWithScoring(category, values)))) {
     if (!window.confirm("Changing scoring rules will clear the current playoff bracket and its results. Continue?")) return;
     category.playoffs = {};
     category.champion = null;
@@ -2199,17 +2490,19 @@ document.getElementById("scoring-form").addEventListener("submit", (event) => {
 
 document.getElementById("adopt-scoring-policy").addEventListener("click", () => {
   const category = getSelectedCategory();
+  const tournament = getSelectedTournament();
   if (!category || category.scoring.policyVersion === 2) return;
   const hasPlayoffs = Object.keys(category.playoffs?.matches || {}).length > 0;
-  if (!window.confirm(`Adopt scoring policy v2 for ${category.name}? Standings will use win 2, draw 1, loss 0 and the universal tie-breaker order.${hasPlayoffs ? " The current playoff bracket and results will be cleared." : ""}`)) return;
+  if (!window.confirm(`Adopt scoring policy v2 for ${category.name}? Standings will use win 2, draw 1, loss 0 and the tournament tie-breaker default.${hasPlayoffs ? " The current playoff bracket and results will be cleared." : ""}`)) return;
   category.scoring = {
     ...category.scoring,
     winPoints: 2,
     drawPoints: 1,
     lossPoints: 0,
     policyVersion: 2,
-    tieBreakers: ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"]
+    tieBreakers: TournamentModel.tournamentTieBreakers(tournament)
   };
+  delete category.scoring.tieBreakerSource;
   Object.values(category.matches || {}).forEach((match) => {
     if (match.status === undefined) {
       const result = TournamentModel.getMatchResult(match, category.scoring);

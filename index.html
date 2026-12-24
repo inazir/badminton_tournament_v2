@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#073b30">
   <title>Badminton Tournament Manager</title>
-  <link rel="stylesheet" href="styles.css?v=nav1">
+  <link rel="stylesheet" href="styles.css?v=uxsel1">
 </head>
 <body>
   <header class="v2-header">
-    <h1>Badminton Tournament Manager</h1>
+    <h1><button id="home-link" class="home-link" type="button" aria-label="Badminton Tournament Manager home">Badminton Tournament Manager</button></h1>
     <svg class="header-art" viewBox="0 0 160 96" aria-hidden="true" focusable="false">
       <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
         <path stroke-width="1" opacity=".45" d="M30 92H154L123 55H61L30 92M39.4 92L65.7 55M144.6 92L118.3 55M33.3 88H150.7M60.1 56.1H123.9M46.2 72.7H137.8M54.4 62.9H129.6M92 92V72.7M92 62.9V55"/>
@@ -392,6 +392,35 @@
       </div>
     </section>
     <section id="settings" class="tab-content">
+      <div class="card settings-selectors">
+        <h2>Settings for</h2>
+        <div class="settings-selector-row">
+          <label>Tournament
+            <select id="settings-tournament"><option value="">Select tournament</option></select>
+          </label>
+          <label>Category
+            <select id="settings-category"><option value="">Select category</option></select>
+          </label>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Tournament tie-breaker default</h2>
+        <p id="tournament-tie-breaker-context" class="context-text">Select a tournament first.</p>
+        <form id="tournament-tie-breaker-form" class="entity-form">
+          <p class="context-text">Policy v2 categories use match points first, then this order.
+            Categories with their own order and legacy categories are not changed.
+            Head-to-head applies only when exactly two entrants are tied at that step.</p>
+          <label>Priority 1<select id="tournament-tie-breaker-1" disabled></select></label>
+          <label>Priority 2<select id="tournament-tie-breaker-2"></select></label>
+          <label>Priority 3<select id="tournament-tie-breaker-3"></select></label>
+          <label>Priority 4<select id="tournament-tie-breaker-4"></select></label>
+          <label>Priority 5<select id="tournament-tie-breaker-5"></select></label>
+          <p id="tournament-tie-breaker-error" class="form-error" role="alert"></p>
+          <div class="form-actions">
+            <button class="primary-btn" type="submit">Save tournament default</button>
+          </div>
+        </form>
+      </div>
       <div class="card">
         <h2>Scoring configuration</h2>
         <p id="settings-context" class="context-text">Select a category first.</p>
@@ -437,6 +466,8 @@
           <label>Points for a win<input id="win-points" type="number" min="0" step="1" required></label>
           <label>Points for a draw<input id="draw-points" type="number" min="0" step="1" required></label>
           <label>Points for a loss<input id="loss-points" type="number" min="0" step="1" required></label>
+          <label class="checkbox-row"><input id="use-tournament-tie-breakers" type="checkbox">
+            Use tournament default tie-breakers</label>
           <label>Tie-break priority 1<select id="tie-breaker-1"></select></label>
           <label>Tie-break priority 2<select id="tie-breaker-2"></select></label>
           <label>Tie-break priority 3<select id="tie-breaker-3"></select></label>
@@ -447,7 +478,7 @@
           <div class="form-actions">
             <button class="primary-btn" type="submit">Save scoring</button>
             <button id="adopt-scoring-policy" class="secondary-btn" type="button" hidden>
-              Adopt 2/1/0 scoring and universal tie-breakers
+              Adopt 2/1/0 scoring and tournament tie-breaker default
             </button>
           </div>
         </form>
@@ -477,13 +508,13 @@
     </section>
   </main>
 
-  <script src="v2-model.js?v=a98cf1e2"></script>
-  <script src="v2-storage.js"></script>
+  <script src="v2-model.js?v=tiebreak1"></script>
+  <script src="v2-storage.js?v=tiebreak1"></script>
   <script src="v2-repository.js"></script>
-  <script src="v2-export.js"></script>
+  <script src="v2-export.js?v=tiebreak1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="v2-supabase.js"></script>
-  <script src="v2-app.js?v=nav1"></script>
+  <script src="v2-app.js?v=tiebreak1"></script>
 </body>
 </html>

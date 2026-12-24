@@ -429,6 +429,14 @@ const TournamentFixturePdf = (() => {
     const scoring = category.scoring || {};
     const gameCount = Number(scoring.gamesPerMatch);
     const pointsToWin = Number(scoring.gamePointsToWin);
+    const tieBreakerLabels = {
+      matchPoints: "match points", pointDifference: "rally-point difference",
+      headToHead: "head-to-head", pointsScored: "total rally points", matchWins: "wins"
+    };
+    const tieBreakerText = scoring.policyVersion === 2
+      ? ` · Tie-breakers: ${TournamentModel.effectiveTieBreakers(scoring)
+          .map((key) => tieBreakerLabels[key]).join(", ")}, then manual resolution`
+      : "";
     const scoringText = scoring.stageFormats
       ? TournamentModel.scoringStages.map((stage) => {
           const f = TournamentModel.scoringForStage(scoring, stage);
@@ -490,7 +498,7 @@ const TournamentFixturePdf = (() => {
         <h2>${escapeHtml(category.name || "Unnamed category")}</h2>
         <p class="category-meta">${category.type === "doubles" ? "Doubles" : "Singles"} · ${TournamentModel.isFixedLeagueCategory(category)
           ? `Single League – Fixed Matches · ${category.fixedLeague?.matchesPerEntrant || ""} matches per entrant · `
-          : "Group Round-Robin · "}${escapeHtml(scoringText)}</p>
+          : "Group Round-Robin · "}${escapeHtml(scoringText + tieBreakerText)}</p>
         ${hasFixtures ? `${groupMarkup}${standingsMarkup}${playoffMarkup}` : `<p class="empty-note">No fixtures generated for this category.</p>`}
       </section>
     `;
