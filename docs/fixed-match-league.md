@@ -71,12 +71,32 @@ New categories use scoring policy v2: win 2, draw 1, loss 0. Existing saved
 categories keep legacy scoring until an organizer explicitly adopts policy v2
 in Standings.
 
-Policy-v2 order: match points, rally-point difference, head-to-head aggregated
-over all direct matches when exactly two entrants are tied, total rally
-points, wins, then persisted manual resolution. Three-or-more ties skip any
-mini-table. Manual resolution changes ranking only. Its deterministic
+Policy-v2 order: match points are fixed first, then a permutation of
+rally-point difference, head-to-head, total rally points and wins, then
+persisted manual resolution. The default permutation is rally-point
+difference, head-to-head, total rally points, wins. A tournament may save
+its own default permutation (`tournament.tieBreakers`, optional; absent
+means the universal default) in Settings. Each policy-v2 category stores
+its effective order in `category.scoring.tieBreakers` plus
+`tieBreakerSource`: `"tournament"` follows the tournament default,
+`"category"` is the category's own order, and a missing source (all older
+saves) means tournament and is preserved as missing on save. New categories
+inherit the tournament default; saving a new tournament default lists and
+updates the following categories only. Legacy policy-v1 categories keep
+their saved order and are never changed by the tournament default.
+
+Ranking splits tied blocks criterion by criterion: a step only separates
+entrants still tied after every earlier step. Head-to-head (aggregated over
+all direct meetings: match points, rally-point difference, rally points)
+applies only when the block reaching its step contains exactly two
+entrants; three-or-more ties skip any mini-table, and a block that shrinks
+to two at a later step does not go back to head-to-head. Entrants still
+tied after every criterion need manual resolution. Changing an order that
+moves standings or qualifiers requires confirmation and clears the affected
+playoff bracket. Manual resolution changes ranking only. Its deterministic
 fingerprint includes scope, entrants, relevant match IDs/results/official
-rally scores and excludes names, courts, times, unrelated groups, organizer,
+rally scores, and the tie-breaker order only when it is not the universal
+default; it excludes names, courts, times, unrelated groups, organizer,
 and timestamps.
 
 Suspended/in-progress/scheduled matches are unresolved and score nothing.
