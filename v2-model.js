@@ -66,6 +66,10 @@ const TournamentModel = (() => {
       nextMatchNumber: Number.isSafeInteger(input.nextMatchNumber) && input.nextMatchNumber >= 1 ? input.nextMatchNumber : 1,
       referees: input.referees && typeof input.referees === "object" ? input.referees : {},
       scheduling: input.scheduling && typeof input.scheduling === "object" ? input.scheduling : { matchDurationMinutes: 30, minRestMinutes: 0, warningsEnabled: true },
+      // Optional tournament tie-breaker default (policy v2). Absent means
+      // the universal default order; it is never materialised on save.
+      ...(isValidTieBreakerOrder(input.tieBreakers)
+        ? { tieBreakers: input.tieBreakers.slice() } : {}),
       categories: {}
     };
   }
@@ -258,7 +262,15 @@ const TournamentModel = (() => {
         lossPoints: 0,
         drawPoints: 1,
         policyVersion: 2,
-        tieBreakers: defaultTieBreakers()
+        // Effective order. New categories inherit the tournament default
+        // (input.tieBreakers / input.tournamentTieBreakers) and follow it
+        // until an organizer switches the category to its own order.
+        tieBreakers: isValidTieBreakerOrder(input.tieBreakers)
+          ? input.tieBreakers.slice()
+          : isValidTieBreakerOrder(input.tournamentTieBreakers)
+            ? input.tournamentTieBreakers.slice()
+            : defaultTieBreakers(),
+        tieBreakerSource: input.tieBreakerSource === "category" ? "category" : "tournament"
       },
       qualification: {
         qualifyingPositions: 2
@@ -1306,69 +1318,97 @@ const TournamentModel = (() => {
       || (right.rallyFor - left.rallyFor);
   }
 
-  function rankStandings(category, group, stats) {
+  // Single ranking + tie-detection routine for both policies.
+  // Policy v2: matchPoints is fixed first, then the category's effective
+  // permutation of pointDifference / headToHead / pointsScored / matchWins.
+  // Tied blocks are split criterion by criterion: each step only splits the
+  // blocks still tied after every earlier step. Head-to-head therefore
+  // applies only when the block reaching its step contains exactly two
+  // entrants (aggregated over their meetings: match points, rally-point
+  // difference, rally points); a block that shrinks to two at a later step
+  // never goes back to head-to-head. Entrants still tied after every
+  // criterion form a manual tie block, displayed in name order.
+  // Policy v1 keeps its saved legacy order unchanged.
+  function rankStandingsAndTies(category, group, stats) {
     const scoring = category.scoring || {};
     if (scoringPolicyVersion(scoring) !== 2) {
-      return stats.sort((left, right) =>
+      const standings = stats.slice().sort((left, right) =>
         compareRankCriteria(left, right, scoring) || left.name.localeCompare(right.name)
       );
-    }
-    const initiallySorted = stats.sort((left, right) =>
-      (right.matchPoints - left.matchPoints)
-      || (right.pointDifference - left.pointDifference)
-      || left.name.localeCompare(right.name)
-    );
-    const ranked = [];
-    let start = 0;
-    while (start < initiallySorted.length) {
-      let end = start + 1;
-      while (end < initiallySorted.length
-          && initiallySorted[end].matchPoints === initiallySorted[start].matchPoints
-          && initiallySorted[end].pointDifference === initiallySorted[start].pointDifference) {
-        end += 1;
+      const tieBlocks = [];
+      let start = 0;
+      while (start < standings.length) {
+        let end = start + 1;
+        while (end < standings.length
+            && compareRankCriteria(standings[start], standings[end], scoring) === 0) {
+          end += 1;
+        }
+        if (end - start > 1) {
+          tieBlocks.push({ start, end, entries: standings.slice(start, end) });
+        }
+        start = end;
       }
-      const block = initiallySorted.slice(start, end);
-      if (block.length === 2) {
-        block.sort((left, right) =>
-          headToHeadComparison(category, group, left.id, right.id)
-          || (right.totalPointsScored - left.totalPointsScored)
-          || (right.wins - left.wins)
-          || left.name.localeCompare(right.name)
-        );
-      } else if (block.length > 2) {
-        block.sort((left, right) =>
-          (right.totalPointsScored - left.totalPointsScored)
-          || (right.wins - left.wins)
-          || left.name.localeCompare(right.name)
-        );
-      }
-      ranked.push(...block);
-      start = end;
+      return { standings, tieBlocks };
     }
-    stats.splice(0, stats.length, ...ranked);
-    return stats;
+    const values = {
+      matchPoints: (entry) => entry.matchPoints,
+      pointDifference: (entry) => entry.pointDifference,
+      pointsScored: (entry) => entry.totalPointsScored,
+      matchWins: (entry) => entry.wins
+    };
+    let blocks = [stats.slice().sort((left, right) =>
+      left.name.localeCompare(right.name))];
+    for (const criterion of effectiveTieBreakers(scoring)) {
+      const next = [];
+      for (const block of blocks) {
+        if (block.length < 2) {
+          next.push(block);
+        } else if (criterion === "headToHead") {
+          if (block.length !== 2) {
+            next.push(block);
+          } else {
+            const comparison = headToHeadComparison(
+              category, group, block[0].id, block[1].id);
+            if (comparison === 0) next.push(block);
+            else if (comparison < 0) next.push([block[0]], [block[1]]);
+            else next.push([block[1]], [block[0]]);
+          }
+        } else {
+          const sorted = block.slice().sort((left, right) =>
+            (values[criterion](right) - values[criterion](left))
+            || left.name.localeCompare(right.name));
+          let start = 0;
+          while (start < sorted.length) {
+            let end = start + 1;
+            while (end < sorted.length
+                && values[criterion](sorted[end]) === values[criterion](sorted[start])) {
+              end += 1;
+            }
+            next.push(sorted.slice(start, end));
+            start = end;
+          }
+        }
+      }
+      blocks = next;
+    }
+    const standings = stats.slice(0, 0);
+    const tieBlocks = [];
+    for (const block of blocks) {
+      const start = standings.length;
+      standings.push(...block);
+      if (block.length > 1) {
+        tieBlocks.push({ start, end: standings.length, entries: block.slice() });
+      }
+    }
+    return { standings, tieBlocks };
   }
 
   function getTieBlocks(category, group, standings) {
-    const scoring = category.scoring || {};
-    const blocks = [];
-    let start = 0;
-    while (start < standings.length) {
-      let end = start + 1;
-      while (end < standings.length
-          && compareRankCriteria(standings[start], standings[end], scoring) === 0) {
-        end += 1;
-      }
-      if (end - start > 1) {
-        const entries = standings.slice(start, end);
-        const headToHeadDecides = scoringPolicyVersion(scoring) === 2
-          && entries.length === 2
-          && headToHeadComparison(category, group, entries[0].id, entries[1].id) !== 0;
-        if (!headToHeadDecides) blocks.push({ start, end, entries });
-      }
-      start = end;
-    }
-    return blocks;
+    // Re-derive blocks with the same routine that ranked the standings.
+    // A manual resolution only reorders inside a block, so block spans in
+    // the passed standings are unchanged; entries keep standings order.
+    return rankStandingsAndTies(category, group, standings).tieBlocks
+      .map(({ start, end }) => ({ start, end, entries: standings.slice(start, end) }));
   }
 
   function calculateStandings(category, group) {
@@ -1441,8 +1481,8 @@ const TournamentModel = (() => {
       entry.totalPointsScored = entry.pointsFor;
       entry.totalPointsConceded = entry.pointsAgainst;
     });
-    const standings = rankStandings(category, group, stats);
-    return applyTieResolutions(category, group, standings);
+    const { standings, tieBlocks } = rankStandingsAndTies(category, group, stats);
+    return applyTieResolutions(category, group, standings, tieBlocks);
   }
 
   function getTieResolutionSignature(category, group) {
@@ -1491,10 +1531,17 @@ const TournamentModel = (() => {
         ];
       })
       .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+    const order = effectiveTieBreakers(category.scoring);
     return JSON.stringify({
       scope: group ? "group" : "league",
       entrantIds: entrantIds.slice().sort(),
       policyVersion: 2,
+      // Only a non-default order enters the fingerprint, so manual
+      // resolutions saved under the default order stay valid, while
+      // changing the order invalidates resolutions made under another one.
+      ...(scoringPolicyVersion(category.scoring) === 2
+          && JSON.stringify(order) !== JSON.stringify(defaultTieBreakers())
+        ? { tieBreakers: order } : {}),
       matches
     });
   }
@@ -1516,8 +1563,9 @@ const TournamentModel = (() => {
     return resolution;
   }
 
-  function applyTieResolutions(category, group, standings) {
-    getTieBlocks(category, group, standings).forEach(({ start, entries }) => {
+  function applyTieResolutions(category, group, standings, tieBlocks) {
+    (tieBlocks || getTieBlocks(category, group, standings))
+      .forEach(({ start, entries }) => {
       const resolution = getTieResolution(category, group, entries.map((entry) => entry.id));
       if (!resolution) return;
       const positions = new Map(resolution.order.map((id, index) => [id, index]));
@@ -1717,7 +1765,8 @@ const TournamentModel = (() => {
 
     const standings = calculateStandings(category);
     if (standings.length > 1
-        && compareRankCriteria(standings[0], standings[1], category.scoring) === 0
+        && getTieBlocks(category, null, standings)
+          .some((block) => block.start === 0)
         && !isManualTieResolved(category, null, standings[0].id, standings[1].id)) {
       return { status: "tied", championId: null, standings };
     }
@@ -1728,8 +1777,71 @@ const TournamentModel = (() => {
     return ["matchPoints", "matchWins", "gameDifference", "pointDifference", "pointsScored"];
   }
 
+  // Policy-v2 criteria after the fixed matchPoints step, in default order.
+  const tieBreakerCriteria = Object.freeze(
+    ["pointDifference", "headToHead", "pointsScored", "matchWins"]);
+
   function defaultTieBreakers() {
-    return ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"];
+    return ["matchPoints", ...tieBreakerCriteria];
+  }
+
+  // A valid policy-v2 order: matchPoints fixed first, then each of the four
+  // criteria exactly once (any of the 24 permutations).
+  function isValidTieBreakerOrder(order) {
+    return Array.isArray(order) && order.length === 5
+      && order[0] === "matchPoints"
+      && new Set(order.slice(1)).size === 4
+      && order.slice(1).every((key) => tieBreakerCriteria.includes(key));
+  }
+
+  // Effective order for a scoring config: its saved permutation, or the
+  // universal default when absent/invalid (validation rejects invalid
+  // saved data before it reaches ranking).
+  function effectiveTieBreakers(scoring) {
+    return isValidTieBreakerOrder(scoring?.tieBreakers)
+      ? scoring.tieBreakers.slice() : defaultTieBreakers();
+  }
+
+  // Tournament default order; tournament.tieBreakers is optional.
+  function tournamentTieBreakers(tournament) {
+    return isValidTieBreakerOrder(tournament?.tieBreakers)
+      ? tournament.tieBreakers.slice() : defaultTieBreakers();
+  }
+
+  // Where a category's effective order comes from. A missing source means
+  // the category follows the tournament default (all pre-existing saves);
+  // the missing field is preserved on save, never materialised.
+  function tieBreakerSource(scoring) {
+    return scoring?.tieBreakerSource === "category" ? "category" : "tournament";
+  }
+
+  function categoryUsesTournamentTieBreakers(category) {
+    return scoringPolicyVersion(category?.scoring) === 2
+      && tieBreakerSource(category.scoring) === "tournament";
+  }
+
+  // Categories whose effective order a tournament-default change would move.
+  function tournamentTieBreakerFollowers(tournament, order) {
+    const next = isValidTieBreakerOrder(order) ? order : defaultTieBreakers();
+    return Object.values(tournament?.categories || {}).filter((category) =>
+      categoryUsesTournamentTieBreakers(category)
+      && JSON.stringify(effectiveTieBreakers(category.scoring)) !== JSON.stringify(next));
+  }
+
+  // Save a new tournament default and push it into every following
+  // category's effective order. Category-owned orders and legacy policy-v1
+  // categories are untouched; a missing tieBreakerSource stays missing.
+  // Returns the categories that changed.
+  function applyTournamentTieBreakers(tournament, order) {
+    if (!isValidTieBreakerOrder(order)) {
+      throw new TypeError("Invalid tournament tie-breaker order.");
+    }
+    const affected = tournamentTieBreakerFollowers(tournament, order);
+    tournament.tieBreakers = order.slice();
+    affected.forEach((category) => {
+      category.scoring = { ...category.scoring, tieBreakers: order.slice() };
+    });
+    return affected;
   }
 
   function compareRankCriteria(left, right, scoring) {
@@ -1739,12 +1851,15 @@ const TournamentModel = (() => {
       gameDifference: (entry) => entry.gameDifference,
       pointDifference: (entry) => entry.pointDifference,
       pointsScored: (entry) => entry.totalPointsScored,
-      // Head-to-head is pairwise and is applied by rankStandings/getTieBlocks.
+      // Head-to-head is pairwise/block-dependent and is applied only by
+      // rankStandingsAndTies; this scalar comparison never decides a tie.
       headToHead: () => 0
     };
-    const tieBreakers = scoring.tieBreakers
-      || (scoringPolicyVersion(scoring) === 2 ? defaultTieBreakers() : legacyTieBreakers());
+    const tieBreakers = scoringPolicyVersion(scoring) === 2
+      ? effectiveTieBreakers(scoring)
+      : (scoring.tieBreakers || legacyTieBreakers());
     for (const key of tieBreakers) {
+      if (!values[key]) continue;
       const difference = values[key](right) - values[key](left);
       if (difference) return difference;
     }
@@ -1947,15 +2062,26 @@ const TournamentModel = (() => {
         && (scoring.winPoints !== 2 || scoring.drawPoints !== 1 || scoring.lossPoints !== 0)) {
       return "Scoring policy version 2 requires 2 points for a win, 1 for a draw and 0 for a loss.";
     }
-    const expectedTieBreakers = scoring.policyVersion === 2
-      ? defaultTieBreakers()
-      : legacyTieBreakers();
-    const tieBreakers = scoring.tieBreakers || expectedTieBreakers;
-    if (!Array.isArray(tieBreakers)
-        || JSON.stringify(tieBreakers) !== JSON.stringify(expectedTieBreakers)) {
-      return scoring.policyVersion === 2
-        ? "Scoring policy version 2 uses match points, rally-point difference, head-to-head, total rally points, wins, then manual resolution."
-        : "Choose each supported legacy tie-break rule exactly once in its saved order.";
+    if (scoring.tieBreakerSource !== undefined
+        && !["tournament", "category"].includes(scoring.tieBreakerSource)) {
+      return "Tie-breaker source must be the tournament default or the category's own order.";
+    }
+    if (scoring.policyVersion === 2) {
+      // Match points fixed first, then any permutation of rally-point
+      // difference, head-to-head, total rally points and wins.
+      if (scoring.tieBreakers !== undefined
+          && !isValidTieBreakerOrder(scoring.tieBreakers)) {
+        return "Scoring policy version 2 tie-breakers must start with match points, "
+          + "followed by rally-point difference, head-to-head, total rally points "
+          + "and wins in some order, each exactly once, then manual resolution.";
+      }
+    } else {
+      const expectedTieBreakers = legacyTieBreakers();
+      const tieBreakers = scoring.tieBreakers || expectedTieBreakers;
+      if (!Array.isArray(tieBreakers)
+          || JSON.stringify(tieBreakers) !== JSON.stringify(expectedTieBreakers)) {
+        return "Choose each supported legacy tie-break rule exactly once in its saved order.";
+      }
     }
     if (scoring.stageFormats !== undefined) {
       if (!scoring.stageFormats || typeof scoring.stageFormats !== "object" || Array.isArray(scoring.stageFormats)) {
@@ -2154,7 +2280,8 @@ const TournamentModel = (() => {
       drawPoints: 1,
       lossPoints: 0,
       policyVersion: 2,
-      tieBreakers: defaultTieBreakers()
+      tieBreakers: defaultTieBreakers(),
+      tieBreakerSource: "tournament"
     };
   }
 
@@ -2316,6 +2443,16 @@ const TournamentModel = (() => {
     getFixedLeagueResult,
     getQualificationTie,
     scoringPolicyVersion,
+    tieBreakerCriteria,
+    defaultTieBreakers,
+    legacyTieBreakers,
+    isValidTieBreakerOrder,
+    effectiveTieBreakers,
+    tournamentTieBreakers,
+    tieBreakerSource,
+    categoryUsesTournamentTieBreakers,
+    tournamentTieBreakerFollowers,
+    applyTournamentTieBreakers,
     effectiveMatchPoints,
     headToHeadComparison,
     getMatchResult,

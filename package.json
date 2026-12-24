@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "start": "python3 -m http.server 8000 --bind 127.0.0.1",
-    "test": "node --test tests/organizer-service.test.js tests/scorer-service.test.js tests/tournament-service.test.js tests/v2-model.test.js tests/v2-storage.test.js tests/v2-supabase.test.js tests/v2-fixture-pdf.test.js tests/v2-security.test.js tests/v2-fixed-league.test.js tests/v2-stage-scoring.test.js tests/v2-archive-tournament.test.js tests/v2-match-numbering.test.js tests/v2-scorer-request-status.test.js",
+    "test": "node --test tests/organizer-service.test.js tests/scorer-service.test.js tests/tournament-service.test.js tests/v2-model.test.js tests/v2-storage.test.js tests/v2-supabase.test.js tests/v2-fixture-pdf.test.js tests/v2-security.test.js tests/v2-fixed-league.test.js tests/v2-stage-scoring.test.js tests/v2-archive-tournament.test.js tests/v2-match-numbering.test.js tests/v2-scorer-request-status.test.js tests/v2-tie-breakers.test.js",
     "test:emulators": "firebase emulators:exec --config firebase.emulator.json --project demo-badminton-v2 --only auth,database,functions \"node --test emulator-tests/authorization.test.js\"",
     "test:e2e": "playwright test"
   },

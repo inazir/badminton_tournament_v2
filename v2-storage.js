@@ -641,7 +641,25 @@ const TournamentStorage = ((TournamentModel) => {
       if (tournament.nextMatchNumber !== undefined) {
         requireInteger(tournament.nextMatchNumber, `${path}.nextMatchNumber`, 1);
       }
+      // Optional tournament tie-breaker default: absent means the
+      // universal default order and stays absent through saves/imports.
+      if (tournament.tieBreakers !== undefined
+          && !TournamentModel.isValidTieBreakerOrder(tournament.tieBreakers)) {
+        throw new TypeError(`Invalid tournament tie-breaker order at ${path}.tieBreakers.`);
+      }
       validateEntityMap(tournament.categories, `${path}.categories`, validateCategory);
+      // A policy-v2 category following the tournament default (source
+      // "tournament" or missing) must carry that default as its effective
+      // order; category-owned orders may differ. Legacy v1 is exempt.
+      Object.values(tournament.categories).forEach((category) => {
+        if (TournamentModel.categoryUsesTournamentTieBreakers(category)
+            && JSON.stringify(TournamentModel.effectiveTieBreakers(category.scoring))
+              !== JSON.stringify(TournamentModel.tournamentTieBreakers(tournament))) {
+          throw new TypeError(
+            `Category ${category.id} follows the tournament tie-breaker default `
+            + `but its effective order differs at ${path}.categories.${category.id}.scoring.tieBreakers.`);
+        }
+      });
       const seenNumbers = new Set();
       Object.values(tournament.categories).forEach((category) => {
         [...Object.values(category.matches || {}), ...Object.values(category.playoffs?.matches || {})]

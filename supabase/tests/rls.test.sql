@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(103);
+select plan(122);
 
 create function app_private.permission_default_probe()
 returns boolean
@@ -699,6 +699,148 @@ select throws_ok(
   '42501', null, 'scorer cannot allocate or renumber matches');
 reset role;
 
+
+
+-- Configurable policy-v2 tie-breakers: permutations, block-splitting
+-- ranking agreement with the app, signatures, validation and the
+-- tournament-default cloud round-trip. Revision is 9 here.
+select has_column('public', 'tournaments', 'tie_breakers',
+  'tournaments store the optional tie-breaker default');
+select ok(app_private.valid_tie_breaker_order(
+  '["matchPoints","matchWins","headToHead","pointsScored","pointDifference"]'::jsonb),
+  'a permutation after match points is a valid order');
+select ok(not app_private.valid_tie_breaker_order(
+  '["pointDifference","matchPoints","headToHead","pointsScored","matchWins"]'::jsonb),
+  'match points must stay first');
+create temp table tie_breaker_bug(category jsonb);
+insert into tie_breaker_bug values ('{"id": "bug", "name": "Bug", "type": "singles", "format": "group-round-robin", "participants": {"a": {"id": "a", "name": "A"}, "b": {"id": "b", "name": "B"}, "c": {"id": "c", "name": "C"}}, "teams": {}, "groups": {"g": {"id": "g", "name": "G", "entrantIds": ["a", "b", "c"]}}, "groupConfig": {"groupCount": 1, "allocationMethod": "manual", "roundRobinType": "single", "approved": true}, "fixtures": {}, "fixedLeague": null, "scoring": {"gamePointsToWin": 21, "gamesPerMatch": 1, "winningMargin": 2, "maxPoints": 30, "winPoints": 2, "drawPoints": 1, "lossPoints": 0, "policyVersion": 2, "tieBreakers": ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"]}, "qualification": {"qualifyingPositions": 2}, "playoffFormat": "none", "playoffs": {}, "champion": null, "tieResolutions": {}, "matches": {"ab": {"id": "ab", "groupId": "g", "leg": 1, "round": 1, "t1": "a", "t2": "b", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "bc": {"id": "bc", "groupId": "g", "leg": 1, "round": 1, "t1": "b", "t2": "c", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "ca": {"id": "ca", "groupId": "g", "leg": 1, "round": 1, "t1": "c", "t2": "a", "games": [{"s1": "25", "s2": "23"}], "time": "", "court": ""}}}'::jsonb);
+select is((select string_agg(entry->>'id', '' order by ordinal)
+  from tie_breaker_bug,
+    jsonb_array_elements(app_private.group_standings(category, category->'groups'->'g'))
+      with ordinality standings(entry, ordinal)),
+  'acb', 'bug fixture ranks A, C, B under the default order');
+select ok((select (standings->0->'rankKey' = standings->1->'rankKey')
+    and (standings->0->'rankKey' <> standings->2->'rankKey')
+  from (select app_private.group_standings(category, category->'groups'->'g') as standings
+        from tie_breaker_bug) ranked),
+  'bug fixture leaves A and C in one manual tie block');
+select is((select string_agg(entry->>'id', '' order by ordinal)
+  from tie_breaker_bug,
+    jsonb_array_elements(app_private.group_standings(
+      jsonb_set(category, '{scoring,tieBreakers}',
+        '["matchPoints","pointsScored","headToHead","pointDifference","matchWins"]'::jsonb),
+      category->'groups'->'g')) with ordinality standings(entry, ordinal)),
+  'cab', 'head-to-head decides a two-entrant block at its own step');
+create temp table tie_breaker_rich(category jsonb);
+insert into tie_breaker_rich values ('{"id": "rich", "name": "Rich", "type": "singles", "format": "group-round-robin", "participants": {"a": {"id": "a", "name": "A"}, "b": {"id": "b", "name": "B"}, "c": {"id": "c", "name": "C"}, "d": {"id": "d", "name": "D"}, "e": {"id": "e", "name": "E"}, "f": {"id": "f", "name": "F"}, "g": {"id": "g", "name": "G"}, "h": {"id": "h", "name": "H"}, "i": {"id": "i", "name": "I"}, "j": {"id": "j", "name": "J"}, "k": {"id": "k", "name": "K"}, "l": {"id": "l", "name": "L"}, "m": {"id": "m", "name": "M"}, "n": {"id": "n", "name": "N"}, "o": {"id": "o", "name": "O"}, "p": {"id": "p", "name": "P"}, "q": {"id": "q", "name": "Q"}}, "teams": {}, "groups": {"g": {"id": "g", "name": "G", "entrantIds": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q"]}}, "groupConfig": {"groupCount": 1, "allocationMethod": "manual", "roundRobinType": "single", "approved": true}, "fixtures": {}, "fixedLeague": null, "scoring": {"gamePointsToWin": 21, "gamesPerMatch": 1, "winningMargin": 2, "maxPoints": 30, "winPoints": 2, "drawPoints": 1, "lossPoints": 0, "policyVersion": 2, "tieBreakers": ["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"], "tieBreakerSource": "category"}, "qualification": {"qualifyingPositions": 2}, "playoffFormat": "none", "playoffs": {}, "champion": null, "tieResolutions": {}, "matches": {"m0": {"id": "m0", "groupId": "g", "leg": 1, "round": 1, "t1": "a", "t2": "b", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m1": {"id": "m1", "groupId": "g", "leg": 1, "round": 1, "t1": "b", "t2": "c", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m2": {"id": "m2", "groupId": "g", "leg": 1, "round": 1, "t1": "c", "t2": "a", "games": [{"s1": "25", "s2": "23"}], "time": "", "court": ""}, "m3": {"id": "m3", "groupId": "g", "leg": 1, "round": 1, "t1": "d", "t2": "e", "games": [{"s1": "21", "s2": "10"}], "time": "", "court": ""}, "m4": {"id": "m4", "groupId": "g", "leg": 1, "round": 1, "t1": "e", "t2": "f", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m5": {"id": "m5", "groupId": "g", "leg": 1, "round": 1, "t1": "f", "t2": "d", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m6": {"id": "m6", "groupId": "g", "leg": 1, "round": 1, "t1": "g", "t2": "h", "games": [{"s1": "21", "s2": "5"}], "time": "", "court": ""}, "m7": {"id": "m7", "groupId": "g", "leg": 1, "round": 1, "t1": "h", "t2": "g", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m8": {"id": "m8", "groupId": "g", "leg": 1, "round": 1, "t1": "i", "t2": "j", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m9": {"id": "m9", "groupId": "g", "leg": 1, "round": 1, "t1": "j", "t2": "k", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m10": {"id": "m10", "groupId": "g", "leg": 1, "round": 1, "t1": "l", "t2": "m", "games": [{"s1": "21", "s2": "10"}], "time": "", "court": ""}, "m11": {"id": "m11", "groupId": "g", "leg": 1, "round": 1, "t1": "m", "t2": "n", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "m12": {"id": "m12", "groupId": "g", "leg": 1, "round": 1, "t1": "n", "t2": "o", "games": [{"s1": "21", "s2": "5"}], "time": "", "court": ""}, "m13": {"id": "m13", "groupId": "g", "leg": 1, "round": 1, "t1": "o", "t2": "p", "games": [{"s1": "21", "s2": "19"}], "time": "", "court": ""}, "d0": {"id": "d0", "groupId": "g", "leg": 1, "round": 1, "t1": "i", "t2": "k", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}, "d1": {"id": "d1", "groupId": "g", "leg": 1, "round": 1, "t1": "l", "t2": "p", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}, "d2": {"id": "d2", "groupId": "g", "leg": 1, "round": 1, "t1": "l", "t2": "q", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}, "d3": {"id": "d3", "groupId": "g", "leg": 1, "round": 1, "t1": "m", "t2": "p", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}, "d4": {"id": "d4", "groupId": "g", "leg": 1, "round": 1, "t1": "m", "t2": "q", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}, "d5": {"id": "d5", "groupId": "g", "leg": 1, "round": 1, "t1": "n", "t2": "p", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}, "d6": {"id": "d6", "groupId": "g", "leg": 1, "round": 1, "t1": "n", "t2": "q", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}, "d7": {"id": "d7", "groupId": "g", "leg": 1, "round": 1, "t1": "o", "t2": "q", "games": [], "status": "completed", "resultType": "draw", "officialScore": false, "time": "", "court": ""}}}'::jsonb);
+create temp table tie_breaker_expected(tie_order jsonb, ids text);
+insert into tie_breaker_expected values
+  ('["matchPoints", "pointDifference", "headToHead", "pointsScored", "matchWins"]'::jsonb, 'nlqmipogdacbfjehk'),
+  ('["matchPoints", "pointDifference", "headToHead", "matchWins", "pointsScored"]'::jsonb, 'nlqmipogdacbfjehk'),
+  ('["matchPoints", "pointDifference", "pointsScored", "headToHead", "matchWins"]'::jsonb, 'nlqmipogdcabfjehk'),
+  ('["matchPoints", "pointDifference", "pointsScored", "matchWins", "headToHead"]'::jsonb, 'nlqmipogdcabfjehk'),
+  ('["matchPoints", "pointDifference", "matchWins", "headToHead", "pointsScored"]'::jsonb, 'nlqmipogdacbfjehk'),
+  ('["matchPoints", "pointDifference", "matchWins", "pointsScored", "headToHead"]'::jsonb, 'nlqmipogdcabfjehk'),
+  ('["matchPoints", "headToHead", "pointDifference", "pointsScored", "matchWins"]'::jsonb, 'nlqmipogdacbfjehk'),
+  ('["matchPoints", "headToHead", "pointDifference", "matchWins", "pointsScored"]'::jsonb, 'nlqmipogdacbfjehk'),
+  ('["matchPoints", "headToHead", "pointsScored", "pointDifference", "matchWins"]'::jsonb, 'nmlqoipacgdbfjehk'),
+  ('["matchPoints", "headToHead", "pointsScored", "matchWins", "pointDifference"]'::jsonb, 'nmlqoipacgdbfjehk'),
+  ('["matchPoints", "headToHead", "matchWins", "pointDifference", "pointsScored"]'::jsonb, 'nlmqiopgdacbfjehk'),
+  ('["matchPoints", "headToHead", "matchWins", "pointsScored", "pointDifference"]'::jsonb, 'nmlqoipacgdbfjehk'),
+  ('["matchPoints", "pointsScored", "pointDifference", "headToHead", "matchWins"]'::jsonb, 'nmlqoipcagdbfjehk'),
+  ('["matchPoints", "pointsScored", "pointDifference", "matchWins", "headToHead"]'::jsonb, 'nmlqoipcagdbfjehk'),
+  ('["matchPoints", "pointsScored", "headToHead", "pointDifference", "matchWins"]'::jsonb, 'nmlqoipcagdbfjehk'),
+  ('["matchPoints", "pointsScored", "headToHead", "matchWins", "pointDifference"]'::jsonb, 'nmlqoipcagdbfjehk'),
+  ('["matchPoints", "pointsScored", "matchWins", "pointDifference", "headToHead"]'::jsonb, 'nmlqoipcagdbfjehk'),
+  ('["matchPoints", "pointsScored", "matchWins", "headToHead", "pointDifference"]'::jsonb, 'nmlqoipcagdbfjehk'),
+  ('["matchPoints", "matchWins", "pointDifference", "headToHead", "pointsScored"]'::jsonb, 'nlmqiopgdacbfjehk'),
+  ('["matchPoints", "matchWins", "pointDifference", "pointsScored", "headToHead"]'::jsonb, 'nlmqiopgdcabfjehk'),
+  ('["matchPoints", "matchWins", "headToHead", "pointDifference", "pointsScored"]'::jsonb, 'nlmqiopgdacbfjehk'),
+  ('["matchPoints", "matchWins", "headToHead", "pointsScored", "pointDifference"]'::jsonb, 'nmlqoipacgdbfjehk'),
+  ('["matchPoints", "matchWins", "pointsScored", "pointDifference", "headToHead"]'::jsonb, 'nmlqoipcagdbfjehk'),
+  ('["matchPoints", "matchWins", "pointsScored", "headToHead", "pointDifference"]'::jsonb, 'nmlqoipcagdbfjehk');
+select is((select count(*) from tie_breaker_expected expected, tie_breaker_rich
+  where (select string_agg(entry->>'id', '' order by ordinal)
+    from jsonb_array_elements(app_private.group_standings(
+      jsonb_set(category, '{scoring,tieBreakers}', expected.tie_order),
+      category->'groups'->'g')) with ordinality standings(entry, ordinal))
+    is distinct from expected.ids),
+  0::bigint, 'SQL standings agree with the app for all 24 permutations');
+select ok(not (select app_private.tie_resolution_signature(category, category->'groups'->'g')
+    ? 'tieBreakers' from tie_breaker_bug),
+  'default order stays out of the tie signature');
+select is((select app_private.tie_resolution_signature(
+      jsonb_set(category, '{scoring,tieBreakers}',
+        '["matchPoints","headToHead","pointDifference","pointsScored","matchWins"]'::jsonb),
+      category->'groups'->'g')->'tieBreakers' from tie_breaker_bug),
+  '["matchPoints","headToHead","pointDifference","pointsScored","matchWins"]'::jsonb,
+  'non-default order enters the tie signature');
+select lives_ok(
+  $$select app_private.validate_fixed_match_store(jsonb_build_object('tournaments',
+    jsonb_build_object('t1', jsonb_build_object('id','t1','name','T','status','draft',
+      'tieBreakers','["matchPoints","matchWins","pointsScored","headToHead","pointDifference"]'::jsonb,
+      'categories', jsonb_build_object('bug',
+        jsonb_set(jsonb_set(category, '{scoring,tieBreakers}',
+          '["matchPoints","matchWins","pointsScored","headToHead","pointDifference"]'::jsonb),
+          '{scoring,tieBreakerSource}', '"tournament"'::jsonb))))))
+    from tie_breaker_bug$$,
+  'permutation default with a following category validates');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(jsonb_build_object('tournaments',
+    jsonb_build_object('t1', jsonb_build_object('id','t1','name','T','status','draft',
+      'tieBreakers','["matchPoints","matchWins","pointsScored","headToHead","pointDifference"]'::jsonb,
+      'categories', jsonb_build_object('bug', category)))))
+    from tie_breaker_bug$$,
+  '22023', null, 'following category must carry the tournament default as effective order');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(
+      '{"tournaments":{"t1":{"id":"t1","name":"T","status":"draft",
+        "tieBreakers":["pointDifference","matchPoints","headToHead","pointsScored","matchWins"],
+        "categories":{}}}}'::jsonb)$$,
+  '22023', null, 'invalid tournament tie-breaker order is rejected');
+select throws_ok(
+  $$select app_private.validate_fixed_match_store(jsonb_build_object('tournaments',
+    jsonb_build_object('t1', jsonb_build_object('id','t1','name','T','status','draft',
+      'categories', jsonb_build_object('bug',
+        jsonb_set(category, '{scoring,tieBreakerSource}', '"league"'::jsonb))))))
+    from tie_breaker_bug$$,
+  '22023', null, 'invalid tie-breaker source is rejected');
+grant select on tie_breaker_bug to authenticated;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.save_tournament_store(9, jsonb_build_object('tournaments',
+    jsonb_build_object(
+      'public-open', jsonb_build_object('id','public-open','name','Recreated Open',
+        'status','published','startDate','','endDate','','description','','courts','{}'::jsonb,
+        'tieBreakers','["matchPoints","pointDifference","headToHead","pointsScored","matchWins"]'::jsonb,
+        'categories', jsonb_build_object('bug', category)),
+      'plain-open', jsonb_build_object('id','plain-open','name','Plain Open',
+        'status','draft','startDate','','endDate','','description','','courts','{}'::jsonb,
+        'categories','{}'::jsonb))))
+    from tie_breaker_bug$$,
+  'manager can save a tournament tie-breaker default');
+reset role;
+select is(app_private.build_tournament_store()->'tournaments'->'public-open'->'tieBreakers',
+  '["matchPoints","pointDifference","headToHead","pointsScored","matchWins"]'::jsonb,
+  'tournament tie-breaker default round-trips through sync and build');
+select ok(not (app_private.build_tournament_store()->'tournaments'->'plain-open'
+    ? 'tieBreakers'),
+  'absent tournament tie-breaker default stays absent after round-trip');
+select ok(not (app_private.build_tournament_store()
+    #> '{tournaments,public-open,categories,bug,scoring}' ? 'tieBreakerSource'),
+  'missing tie-breaker source stays missing after round-trip');
+select is((select string_agg(standing->>'name', '' order by ordinal)
+  from public.published_tournaments,
+    jsonb_array_elements(data#>'{categories,0,groups,0,standings}')
+      with ordinality standings(standing, ordinal)
+  where tournament_id = 'public-open'),
+  'ACB', 'public standings use the corrected tie-block ranking');
+select ok(not ((select data from public.published_tournaments
+    where tournament_id = 'public-open')::text like '%tieBreaker%'),
+  'public projection does not expose tie-breaker settings');
 
 set local role anon;
 select is((select count(*) from public.published_tournaments), 1::bigint,

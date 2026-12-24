@@ -47,12 +47,15 @@ test("user-controlled quoted attributes in v2-app use escapeHtml", () => {
   const attributeInterpolations = [...appSource.matchAll(/="\$\{([^}]+)\}/g)]
     .map((match) => match[1].trim());
   const allowedInternalValues = new Set([
+    "CSS.escape(category.id)",
+    "CSS.escape(tournament.id)",
     "Math.max(0, group.entrantIds.length - 1)",
     "field",
     "group.entrantIds.length > 1 ? 1 : 0",
     "index",
     "optionValue",
     "scope",
+    "selected",
     "tabId"
   ]);
 

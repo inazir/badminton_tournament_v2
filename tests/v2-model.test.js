@@ -712,7 +712,7 @@ test("semifinal and quarterfinal formats enforce qualifier counts and preserve s
 
 test("standings mark only saved playoff qualifiers for singles and doubles", () => {
   const source = fs.readFileSync(path.join(root, "v2-app.js"), "utf8");
-  const start = source.indexOf("function renderStandings() {");
+  const start = source.indexOf("const tieBreakerLabels = {");
   const end = source.indexOf("\nfunction renderTieResolutionForm(", start);
   assert.ok(start >= 0 && end > start);
 
@@ -728,7 +728,7 @@ test("standings mark only saved playoff qualifiers for singles and doubles", () 
     const elements = {};
     const appContext = vm.createContext({
       TournamentModel: model,
-      document: { getElementById: (elementId) => elements[elementId] ||= {} },
+      document: { getElementById: (elementId) => elements[elementId] ||= { closest: () => ({}), addEventListener: () => {}, dataset: {} } },
       getSelectedTournament: () => ({ name: "Open" }),
       getSelectedCategory: () => category,
       getCategoryEntrants: () => Object.values(entrants),
