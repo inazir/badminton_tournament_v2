@@ -195,7 +195,7 @@ tr > :nth-child(2) { position: sticky; left: 32px; z-index: 1; border-right: 1px
 .pm-score b { min-width: 2.1em; text-align: center; background: var(--court-tint); border-radius: var(--r-sm); padding: 2px 4px; font-size: 1.1rem; font-weight: 800; }
 
 @media (max-width: 600px) {
-  body { padding: 8px; }
+  body { padding: 8px 8px calc(84px + env(safe-area-inset-bottom)); }
   .card { padding: 12px; }
   #fixture-list > .list-item { padding: 8px; }
   .match-editor { padding: 10px; }
@@ -204,3 +204,4 @@ tr > :nth-child(2) { position: sticky; left: 32px; z-index: 1; border-right: 1px
 @media print { .header-art, .v2-nav, .nav-groups { display: none; } header h1 { max-width: 100%; } }
 
 html { scroll-padding-bottom: 140px; }
+button, input, select, textarea, a { scroll-margin-bottom: 96px; }
