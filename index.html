@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#073b30">
   <title>Badminton Tournament Manager</title>
-  <link rel="stylesheet" href="styles.css?v=uxsel1">
+  <link rel="stylesheet" href="styles.css?v=sched1">
 </head>
 <body>
   <header class="v2-header">
@@ -364,6 +364,33 @@
           <p id="fixture-error" class="form-error" role="alert"></p>
           <button class="primary-btn" type="submit">Generate fixtures</button>
         </form>
+        <details id="auto-schedule-panel" class="auto-schedule-panel">
+          <summary>Auto-schedule (whole tournament)</summary>
+          <div class="entity-form auto-schedule-body">
+            <p class="context-text">Preview first: nothing changes until you apply. Pinned and completed matches keep their time and court.</p>
+            <div class="auto-schedule-grid">
+              <label>Start time<input id="auto-schedule-start" type="time" value="09:00" required></label>
+              <label>Match duration (minutes)<input id="auto-schedule-duration" type="number" min="1" max="120" step="1" value="12" required></label>
+              <label>Minimum rest (minutes)<input id="auto-schedule-rest" type="number" min="0" max="120" step="1" value="12" required></label>
+              <label>Hall end (optional)<input id="auto-schedule-hall-end" type="time"></label>
+              <label>Knockout break (minutes)<input id="auto-schedule-knockout-gap" type="number" min="0" max="240" step="1" value="15" required></label>
+              <label>Knockout duration (minutes, optional)<input id="auto-schedule-knockout-duration" type="number" min="1" max="120" step="1" placeholder="Same as match duration"></label>
+              <label>From time (optional)<input id="auto-schedule-from" type="time"></label>
+            </div>
+            <fieldset>
+              <legend>Expected playoffs per category</legend>
+              <p class="context-text">Reserve court time for playoffs that have not been generated yet.</p>
+              <div id="auto-schedule-playoff-plan"></div>
+            </fieldset>
+            <p id="auto-schedule-error" class="form-error" role="alert"></p>
+            <div class="form-actions">
+              <button id="auto-schedule-preview" class="primary-btn" type="button">Preview</button>
+              <button id="auto-schedule-apply" class="primary-btn" type="button" disabled>Apply</button>
+              <button id="auto-schedule-cancel" class="secondary-btn" type="button">Cancel</button>
+            </div>
+            <div id="auto-schedule-preview-area" class="auto-schedule-preview" aria-live="polite"></div>
+          </div>
+        </details>
         <div class="card"><h3>Referees</h3><div id="referee-list" class="context-text"></div>
         <label>External referee name <input id="referee-name" type="text"></label>
         <button class="small-btn" type="button" id="add-referee">Add external referee</button>
@@ -508,13 +535,13 @@
     </section>
   </main>
 
-  <script src="v2-model.js?v=tiebreak1"></script>
+  <script src="v2-model.js?v=sched1"></script>
   <script src="v2-storage.js?v=tiebreak1"></script>
   <script src="v2-repository.js"></script>
   <script src="v2-export.js?v=tiebreak1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="v2-supabase.js"></script>
-  <script src="v2-app.js?v=tiebreak1"></script>
+  <script src="v2-app.js?v=sched1"></script>
 </body>
 </html>

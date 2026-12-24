@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(122);
+select plan(128);
 
 create function app_private.permission_default_probe()
 returns boolean
@@ -841,6 +841,43 @@ select is((select string_agg(standing->>'name', '' order by ordinal)
 select ok(not ((select data from public.published_tournaments
     where tournament_id = 'public-open')::text like '%tieBreaker%'),
   'public projection does not expose tie-breaker settings');
+
+
+-- Auto-schedule settings: scheduling column round-trip, absent stays
+-- absent, and per-match scheduleLocked rides the matches.data blob.
+-- Revision is 10 here.
+select has_column('public', 'tournaments', 'scheduling',
+  'tournaments store optional auto-schedule settings');
+select col_type_is('public', 'tournaments', 'scheduling', 'jsonb',
+  'scheduling settings are jsonb');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$select public.save_tournament_store(10, jsonb_build_object('tournaments',
+    jsonb_build_object(
+      'public-open', jsonb_build_object('id','public-open','name','Recreated Open',
+        'status','published','startDate','','endDate','','description','','courts','{}'::jsonb,
+        'scheduling','{"matchDurationMinutes":12,"minRestMinutes":12,"startTime":"09:00","hallEndTime":"19:30","knockoutGapMinutes":24,"warningsEnabled":true,"playoffPlan":{"bug":{"format":"single-elimination","qualifiers":4}},"reservations":{}}'::jsonb,
+        'categories', jsonb_build_object('bug',
+          jsonb_set(category, '{matches,ab,scheduleLocked}', 'true'::jsonb))),
+      'plain-open', jsonb_build_object('id','plain-open','name','Plain Open',
+        'status','draft','startDate','','endDate','','description','','courts','{}'::jsonb,
+        'categories','{}'::jsonb))))
+    from tie_breaker_bug$$,
+  'manager can save auto-schedule settings and a locked match');
+reset role;
+select is(app_private.build_tournament_store()->'tournaments'->'public-open'->'scheduling',
+  '{"matchDurationMinutes":12,"minRestMinutes":12,"startTime":"09:00","hallEndTime":"19:30","knockoutGapMinutes":24,"warningsEnabled":true,"playoffPlan":{"bug":{"format":"single-elimination","qualifiers":4}},"reservations":{}}'::jsonb,
+  'auto-schedule settings round-trip through sync and build');
+select ok(not (app_private.build_tournament_store()->'tournaments'->'plain-open'
+    ? 'scheduling'),
+  'absent auto-schedule settings stay absent after round-trip');
+select is(app_private.build_tournament_store()
+    #> '{tournaments,public-open,categories,bug,matches,ab,scheduleLocked}',
+  'true'::jsonb,
+  'match scheduleLocked round-trips inside the match data blob');
 
 set local role anon;
 select is((select count(*) from public.published_tournaments), 1::bigint,
