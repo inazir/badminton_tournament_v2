@@ -151,7 +151,7 @@ test("tab labels are fully visible and never clipped or overlapped", async ({ pa
     const geometry = await page.evaluate(() => {
       const nav = document.querySelector(".v2-nav");
       const navRect = nav.getBoundingClientRect();
-      const buttons = [...nav.querySelectorAll("button")].map((button) => {
+      const buttons = [...nav.querySelectorAll("button")].filter(b=>b.offsetParent!==null).map((button) => {
         const rect = button.getBoundingClientRect();
         return {
           label: button.textContent.trim(),

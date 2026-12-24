@@ -1,10 +1,11 @@
 const { test, expect } = require("@playwright/test");
+const { openTab } = require("./helpers.js");
 const model = require("../../v2-model.js");
 const storage = require("../../v2-storage.js");
 
 async function createTournament(page, name) {
   await page.goto("/");
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click("#new-tournament");
   await page.fill("#tournament-name", name);
   await page.click("#save-tournament");
@@ -12,14 +13,14 @@ async function createTournament(page, name) {
 }
 
 async function createCategory(page, name, type) {
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click("#new-category");
   await page.fill("#category-name", name);
   await page.selectOption("#category-type", type);
   await page.click("#save-category");
   await expect(page.locator("#category-list")).toContainText(name);
   await page.click('button[data-category-action="select"]');
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
 }
 
 async function addPlayer(page, name) {
@@ -53,14 +54,14 @@ test("Kids Doubles player form does not add individual players to doubles groups
   await addTeam(page, "Kids Team A", "Kid 1", "Kid 2");
   await addTeam(page, "Kids Team B", "Kid 3", "Kid 4");
 
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await page.fill("#group-count", "1");
   await page.fill("#group-size", "2");
   await page.selectOption("#group-allocation-method", "automatic");
   await page.click('#group-config-form button[type="submit"]');
   await expect(page.locator("#group-list")).toContainText("2 / 2 entrants");
 
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
   await addPlayer(page, "Kid 5");
 
   const stored = await page.evaluate(() => {
@@ -76,7 +77,7 @@ test("Kids Doubles player form does not add individual players to doubles groups
 
   expect(stored.participantNames).toContain("Kid 5");
   expect(stored.groupEntrantIds.sort()).toEqual(stored.teamIds.sort());
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await expect(page.locator("#group-list")).toContainText("2 / 2 entrants");
   await expect(page.locator("#group-list")).not.toContainText("Kid 5");
 });
@@ -174,9 +175,9 @@ test("legacy match time range remains visible and is preserved when saving a sco
   }, raw);
   await page.goto("/");
   await page.click('button[data-action="select"]');
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click('button[data-category-action="select"]');
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
 
   const timeInput = page.locator('[data-field="time"]');
   await expect(timeInput).toHaveValue("10:00-10:20");
@@ -201,17 +202,17 @@ test("one-game result saves in one click, CSV preview and selection persist", as
   await expect(page.locator("#csv-preview-result")).toContainText("Fix A");
   await page.click("#csv-confirm");
   await expect(page.locator("#player-list")).toContainText("Fix D");
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await page.fill("#group-count", "1"); await page.fill("#group-size", "4");
   await page.selectOption("#group-allocation-method", "automatic");
   await page.click('#group-config-form button[type="submit"]');
   await page.click("#approve-groups");
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   await page.click('#fixture-config-form button[type="submit"]');
-  await page.click('nav button[data-tab="settings"]');
+  await openTab(page, "settings");
   await page.selectOption("#games-per-match", "1");
   await page.click('#scoring-form button[type="submit"]');
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   const row = page.locator(".match-editor").first();
   await row.locator('[data-game-index="0"][data-game-side="1"]').fill("21");
   await row.locator('[data-game-index="0"][data-game-side="2"]').fill("10");
