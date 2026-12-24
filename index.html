@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#073b30">
   <title>Badminton Tournament Manager</title>
-  <link rel="stylesheet" href="styles.css?v=court4">
+  <link rel="stylesheet" href="styles.css?v=nav2">
 </head>
 <body>
   <header class="v2-header">
@@ -37,16 +37,26 @@
   </div>
 
   <nav class="v2-nav" aria-label="Main navigation">
-    <button type="button" data-tab="dashboard">Public view</button>
-    <button class="active" type="button" data-tab="tournaments">Tournaments</button>
-    <button type="button" data-tab="categories">Categories</button>
-    <button type="button" data-tab="participants">Players &amp; Teams</button>
-    <button type="button" data-tab="groups">Groups</button>
-    <button type="button" data-tab="fixtures">Fixtures</button>
-    <button type="button" data-tab="standings">Standings</button>
-    <button type="button" data-tab="playoffs">Playoffs</button>
-    <button type="button" data-tab="settings">Settings</button>
+    <div data-group="setup">
+      <button class="active" type="button" data-tab="tournaments">Tournaments</button>
+      <button type="button" data-tab="categories">Categories</button>
+      <button type="button" data-tab="participants">Players &amp; Teams</button>
+      <button type="button" data-tab="groups">Groups</button>
+    </div>
+    <div data-group="play">
+      <button type="button" data-tab="fixtures">Fixtures</button>
+      <button type="button" data-tab="standings">Standings</button>
+      <button type="button" data-tab="playoffs">Playoffs</button>
+    </div>
+    <div data-group="public"><button type="button" data-tab="dashboard">Public view</button></div>
+    <div data-group="settings"><button type="button" data-tab="settings">Settings</button></div>
   </nav>
+  <div class="nav-groups" role="navigation" aria-label="Sections">
+    <button type="button" data-go="setup" class="active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Setup</span></button>
+    <button type="button" data-go="play"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/></svg><span>Match day</span></button>
+    <button type="button" data-go="public"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg><span>Public view</span></button>
+    <button type="button" data-go="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2"/></svg><span>Settings</span></button>
+  </div>
 
   <main>
     <section id="scorer-portal" hidden>
@@ -474,6 +484,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="v2-supabase.js"></script>
-  <script src="v2-app.js?v=a98cf1e2"></script>
+  <script src="v2-app.js?v=nav2"></script>
 </body>
 </html>

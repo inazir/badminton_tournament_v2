@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { openTab } = require("./helpers.js");
 
 async function saveMatch(page, index, { status, resultType, official, scores }) {
   const editor = page.locator(".match-editor").nth(index);
@@ -16,13 +17,13 @@ async function saveMatch(page, index, { status, resultType, official, scores }) 
 
 test("Fixed-Match League adjustment, statuses, standings and playoffs", async ({ page }) => {
   await page.goto("/");
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click("#new-tournament");
   await page.fill("#tournament-name", "Fixed League Open");
   await page.click("#save-tournament");
   await expect(page.locator("#tournament-list")).toContainText("Fixed League Open");
 
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click("#new-category");
   await page.fill("#category-name", "Singles Fixed");
   await page.selectOption("#category-type", "singles");
@@ -31,7 +32,7 @@ test("Fixed-Match League adjustment, statuses, standings and playoffs", async ({
   await page.click("#save-category");
   await expect(page.locator("#category-list")).toContainText("Single League – Fixed Matches");
   await page.click('button[data-category-action="select"]');
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
 
   for (const name of ["Player 1", "Player 2", "Player 3", "Player 4", "Player 5"]) {
     await page.click("#add-player");
@@ -40,11 +41,11 @@ test("Fixed-Match League adjustment, statuses, standings and playoffs", async ({
     await expect(page.locator("#player-list")).toContainText(name);
   }
 
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await expect(page.locator("#group-list")).toContainText("one overall league table");
   await expect(page.locator("#group-config-form")).toBeHidden();
 
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   await expect(page.locator("#fixed-feasibility")).toContainText("cannot give everyone the same count");
   await page.selectOption("#fixed-adjustment-mode", "one-fewer");
   await page.selectOption("#fixed-adjustment-entrant", { label: "Player 5" });
@@ -100,17 +101,17 @@ test("Fixed-Match League adjustment, statuses, standings and playoffs", async ({
     await expect(page.locator(".match-editor").nth(index)).toContainText("Match winner");
   }
 
-  await page.click('nav button[data-tab="standings"]');
+  await openTab(page, "standings");
   await expect(page.locator("#standings-list")).toContainText("League standings");
   await expect(page.locator("#standings #scoring-form")).toHaveCount(0);
 
-  await page.click('nav button[data-tab="settings"]');
+  await openTab(page, "settings");
   await expect(page.locator("#scoring-policy-note")).toContainText("win 2, draw 1, loss 0");
   await expect(page.locator("#qualifying-positions-label"))
     .toHaveText("Total qualifiers from league standings");
   await page.fill("#qualifying-positions", "4");
   await page.selectOption("#playoff-format", "semifinal");
-  await page.click('nav button[data-tab="playoffs"]');
+  await openTab(page, "playoffs");
   await page.click('button[form="playoff-config-form"]');
   await expect(page.locator("#playoff-list")).toContainText("Semifinals");
   await expect(page.locator("#playoff-error")).toHaveText("");

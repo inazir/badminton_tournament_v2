@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { openTab } = require("./helpers.js");
 let n = 0;
 global.window = { crypto: { randomUUID: () => `num-${++n}` } };
 const Model = require("../../v2-model.js");
@@ -44,7 +45,7 @@ test.beforeEach(async ({ page }) => {
 
 test("fixtures show permanent M numbers and search works across categories", async ({ page }) => {
   await page.goto("/");
-  await page.locator('[data-tab="fixtures"]').click();
+  await openTab(page, "fixtures");
   await expect(page.locator("#fixture-list")).toContainText("M1 · Men · Group A · Round 1");
   await expect(page.locator("#fixture-list")).not.toContainText("Match 1:");
   // Kids match is M7 (6 men matches first), searchable from organizer view.
@@ -58,7 +59,7 @@ test("fixtures show permanent M numbers and search works across categories", asy
 
 test("regeneration preserves match number and entered score, survives reload", async ({ page }) => {
   await page.goto("/");
-  await page.locator('[data-tab="fixtures"]').click();
+  await openTab(page, "fixtures");
   await expect(page.locator("#fixture-list")).toContainText("M1 · Men");
   await page.locator("#fixture-config-form button[type=submit]").click();
   await expect(page.locator("#fixture-list")).toContainText("M1 · Men · Group A · Round 1");
@@ -75,6 +76,6 @@ test("regeneration preserves match number and entered score, survives reload", a
   expect(stored.first.games).toEqual([{ s1: "21", s2: "20" }]);
   expect(stored.next).toBe(8);
   await page.reload();
-  await page.locator('[data-tab="fixtures"]').click();
+  await openTab(page, "fixtures");
   await expect(page.locator("#fixture-list")).toContainText("M1 · Men");
 });

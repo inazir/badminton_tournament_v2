@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { test, expect } = require("@playwright/test");
+const { openTab } = require("./helpers.js");
 
 let matchId = 0;
 global.window = { crypto: { randomUUID: () => `fixture-${++matchId}` } };
@@ -93,7 +94,7 @@ test("category and tournament PDF actions open printable fixture documents", asy
   assert.ok(completePdf.length > 1000);
 
   await page.locator('#tournament-list [data-action="select"]').click();
-  await page.locator('nav button[data-tab="categories"]').click();
+  await openTab(page, "categories");
   const categoryPdfPromise = page.waitForEvent("popup");
   await page.locator('#category-list [data-category-id="singles"][data-category-action="export-fixtures-pdf"]').click();
   const categoryPdf = await categoryPdfPromise;

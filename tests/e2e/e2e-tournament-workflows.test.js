@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openTab } = require('./helpers.js');
 
 test('Tournament creation: create a new E2E Men\'s Doubles Test', async ({ page }) => {
   // Navigate to the app - fresh Playwright context gives isolated LocalStorage
@@ -10,7 +11,7 @@ test('Tournament creation: create a new E2E Men\'s Doubles Test', async ({ page 
   await expect(page.locator('#sync-status')).toBeVisible();
 
   // 1. Open the tournaments tab
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
 
   // 2. Click #new-tournament
   await page.click('#new-tournament');
@@ -47,7 +48,7 @@ test("Create a Men's Doubles category", async ({ page }) => {
   await expect(page.locator('#sync-status')).toBeVisible();
 
   // 1. Create a tournament named 'E2E Category Test'
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click('#new-tournament');
   await expect(page.locator('#tournament-form')).toBeVisible();
   await page.fill('#tournament-name', 'E2E Category Test');
@@ -58,7 +59,7 @@ test("Create a Men's Doubles category", async ({ page }) => {
   await expect(page.locator('#tournament-list')).toContainText('E2E Category Test');
 
   // 2. Open the Categories tab
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
 
   // 3. Click #new-category
   await page.click('#new-category');
@@ -96,7 +97,7 @@ test("Add a player to Men's Doubles category", async ({ page }) => {
   await expect(page.locator('#sync-status')).toBeVisible();
 
   // 1. Create a tournament named 'E2E Player Test'
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click('#new-tournament');
   await expect(page.locator('#tournament-form')).toBeVisible();
   await page.fill('#tournament-name', 'E2E Player Test');
@@ -107,7 +108,7 @@ test("Add a player to Men's Doubles category", async ({ page }) => {
   await expect(page.locator('#tournament-list')).toContainText('E2E Player Test');
 
   // 2. Create and select a Men's Doubles category
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click('#new-category');
   await expect(page.locator('#category-form')).toBeVisible();
   await page.fill('#category-name', "Men's Doubles");
@@ -121,7 +122,7 @@ test("Add a player to Men's Doubles category", async ({ page }) => {
   await expect(participantContext).toContainText("Men's Doubles");
 
   // 3. Open the Participants tab
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
 
   // 4. Click #add-player
   await page.click('#add-player');
@@ -149,7 +150,7 @@ test("Create a doubles team using two existing players", async ({ page }) => {
   await expect(page.locator('#sync-status')).toBeVisible();
 
   // 1. Create a tournament named 'E2E Team Test'
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click('#new-tournament');
   await expect(page.locator('#tournament-form')).toBeVisible();
   await page.fill('#tournament-name', 'E2E Team Test');
@@ -160,7 +161,7 @@ test("Create a doubles team using two existing players", async ({ page }) => {
   await expect(page.locator('#tournament-list')).toContainText('E2E Team Test');
 
   // 2. Create and select a Men's Doubles category
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click('#new-category');
   await expect(page.locator('#category-form')).toBeVisible();
   await page.fill('#category-name', "Men's Doubles");
@@ -174,7 +175,7 @@ test("Create a doubles team using two existing players", async ({ page }) => {
   await expect(participantContext).toContainText("Men's Doubles");
 
   // 3. Add two unique players to the category
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
   await page.click('#add-player');
   await expect(page.locator('#player-form')).toBeVisible();
   await page.fill('#player-name', 'E2E Player 01');
@@ -215,7 +216,7 @@ test("Create 14 doubles teams with 28 unique players", async ({ page }) => {
   await expect(page.locator('#sync-status')).toBeVisible();
 
   // 1. Create a tournament
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click('#new-tournament');
   await expect(page.locator('#tournament-form')).toBeVisible();
   await page.fill('#tournament-name', 'E2E 14 Team Test');
@@ -226,7 +227,7 @@ test("Create 14 doubles teams with 28 unique players", async ({ page }) => {
   await expect(page.locator('#tournament-list')).toContainText('E2E 14 Team Test');
 
   // 2. Create and select a Men's Doubles category
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click('#new-category');
   await expect(page.locator('#category-form')).toBeVisible();
   await page.fill('#category-name', "Men's Doubles");
@@ -240,7 +241,7 @@ test("Create 14 doubles teams with 28 unique players", async ({ page }) => {
   await expect(participantContext).toContainText("Men's Doubles");
 
   // 3. Add 28 unique players to the category
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
 
   for (let i = 1; i <= 28; i++) {
     const playerNumber = String(i).padStart(2, '0');
@@ -306,7 +307,7 @@ test("Create two doubles teams with four unique players", async ({ page }) => {
   await expect(page.locator('#sync-status')).toBeVisible();
 
   // 1. Create a tournament named 'E2E Two Team Test'
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click('#new-tournament');
   await expect(page.locator('#tournament-form')).toBeVisible();
   await page.fill('#tournament-name', 'E2E Two Team Test');
@@ -317,7 +318,7 @@ test("Create two doubles teams with four unique players", async ({ page }) => {
   await expect(page.locator('#tournament-list')).toContainText('E2E Two Team Test');
 
   // 2. Create and select a Men's Doubles category
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click('#new-category');
   await expect(page.locator('#category-form')).toBeVisible();
   await page.fill('#category-name', "Men's Doubles");
@@ -331,7 +332,7 @@ test("Create two doubles teams with four unique players", async ({ page }) => {
   await expect(participantContext).toContainText("Men's Doubles");
 
   // 3. Add four unique players to the category
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
 
   await page.click('#add-player');
   await expect(page.locator('#player-form')).toBeVisible();
@@ -409,7 +410,7 @@ test("Men's Doubles: allocate 14 teams into two groups and generate 42 fixtures"
   await expect(page.locator('#sync-status')).toBeVisible();
 
   // 1. Create tournament 'E2E Group Allocation Test'
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click('#new-tournament');
   await expect(page.locator('#tournament-form')).toBeVisible();
   await page.fill('#tournament-name', 'E2E Group Allocation Test');
@@ -420,7 +421,7 @@ test("Men's Doubles: allocate 14 teams into two groups and generate 42 fixtures"
   await expect(page.locator('#tournament-list')).toContainText('E2E Group Allocation Test');
 
   // 2. Create and select Men's Doubles category
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click('#new-category');
   await expect(page.locator('#category-form')).toBeVisible();
   await page.fill('#category-name', "Men's Doubles");
@@ -431,7 +432,7 @@ test("Men's Doubles: allocate 14 teams into two groups and generate 42 fixtures"
   await expect(page.locator('#participant-context')).toContainText("Men's Doubles");
 
   // 3. Add 28 unique players
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
 
   for (let i = 1; i <= 28; i++) {
     const playerNumber = String(i).padStart(2, '0');
@@ -481,7 +482,7 @@ test("Men's Doubles: allocate 14 teams into two groups and generate 42 fixtures"
   expect(allPlayerNames.sort()).toEqual(expectedPlayers.sort());
 
   // 6. Open Groups tab, configure groups
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await expect(page.locator('#group-context')).toContainText("Men's Doubles");
   await page.fill('#group-count', '2');
   await page.fill('#group-size', '7');
@@ -525,7 +526,7 @@ test("Men's Doubles: allocate 14 teams into two groups and generate 42 fixtures"
   }
 
   // 10. Generate fixtures: navigate to Fixtures tab, set round-robin single, submit
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   await expect(page.locator('#fixture-context')).toContainText("Men's Doubles");
   await page.selectOption('#round-robin-type', 'single');
   await page.click('#fixture-config-form button[type="submit"]');
@@ -585,7 +586,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   await expect(page.locator("h1")).toHaveText("Badminton Tournament Manager");
   await expect(page.locator("#sync-status")).toBeVisible();
 
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click("#new-tournament");
   await expect(page.locator("#tournament-form")).toBeVisible();
   await page.fill("#tournament-name", tournamentName);
@@ -595,7 +596,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   await page.click("#save-tournament");
   await expect(page.locator("#tournament-list")).toContainText(tournamentName);
 
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click("#new-category");
   await expect(page.locator("#category-form")).toBeVisible();
   await page.fill("#category-name", categoryName);
@@ -605,7 +606,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   await page.click('button[data-category-action="select"]');
   await expect(page.locator("#participant-context")).toContainText(categoryName);
 
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
   for (let index = 1; index <= 28; index += 1) {
     const playerName = `E2E Score Player ${String(index).padStart(2, "0")}`;
     await page.click("#add-player");
@@ -630,7 +631,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   }
   await expect(page.locator("#team-list .list-item")).toHaveCount(14);
 
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await page.fill("#group-count", "2");
   await page.fill("#group-size", "7");
   await page.selectOption("#group-allocation-method", "manual");
@@ -647,7 +648,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   await page.click("#approve-groups");
   await expect(page.locator("#group-approval-status")).toHaveText("Groups approved");
 
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   await page.selectOption("#round-robin-type", "single");
   await page.click("#fixture-config-form button[type='submit']");
   await expect(page.locator("#fixture-list .match-editor")).toHaveCount(42);
@@ -741,7 +742,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   await enterResult("Group A", teamNames[0], teamNames[2], teamNames[0], [15, 19]);
   await enterResult("Group A", teamNames[1], teamNames[2], teamNames[2], [10, 11]);
 
-  await page.click('nav button[data-tab="settings"]');
+  await openTab(page, "settings");
   await expect(page.locator("#standings-context")).toContainText(`${tournamentName} / ${categoryName}`);
   await expect(page.locator("#game-points-to-win")).toHaveValue("21");
   await expect(page.locator("#games-per-match")).toHaveValue("3");
@@ -766,7 +767,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   expect(await readStandings("Group A")).toEqual(initialGroupAStandings);
   expect(await readStandings("Group B")).toEqual(initialGroupBStandings);
 
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   const invalidCases = [
     { first: "-1", second: "18", error: "Game scores must be non-negative whole numbers." },
     { first: "21.5", second: "18", error: "Game scores must be non-negative whole numbers." },
@@ -781,10 +782,10 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
     await expect(match.row.locator(".match-error")).toHaveText(invalidCase.error);
     await expect(match.row.locator(".match-summary")).toHaveText("Not started · Games 0-0 · Points 0-0");
 
-    await page.click('nav button[data-tab="standings"]');
+    await openTab(page, "standings");
     expect(await readStandings("Group A")).toEqual(initialGroupAStandings);
     expect(await readStandings("Group B")).toEqual(initialGroupBStandings);
-    await page.click('nav button[data-tab="fixtures"]');
+    await openTab(page, "fixtures");
   }
 
   const editedMatchBefore = await findMatch("Group A", teamNames[0], teamNames[1]);
@@ -804,7 +805,7 @@ test("Men's Doubles: score group-stage matches and recalculate standings", async
   const editedMatchAfter = await findMatch("Group A", teamNames[0], teamNames[1]);
   expect(editedMatchAfter.matchId).toBe(originalMatchId);
 
-  await page.click('nav button[data-tab="standings"]');
+  await openTab(page, "standings");
   const updatedGroupAStandings = [
     { ...emptyStanding(1, teamNames[2]), played: 2, wins: 1, losses: 1, matchPoints: 2, gamesWon: 2, gamesLost: 2, pointsFor: 76, pointsAgainst: 63, pointDifference: 13 },
     { ...emptyStanding(2, teamNames[0]), played: 2, wins: 1, losses: 1, matchPoints: 2, gamesWon: 2, gamesLost: 2, pointsFor: 77, pointsAgainst: 76, pointDifference: 1 },
@@ -831,7 +832,7 @@ async function createScoringTournament(page, scoringCase, tournamentName) {
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText("Badminton Tournament Manager");
   await expect(page.locator("#sync-status")).toBeVisible();
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click("#new-tournament");
   await page.fill("#tournament-name", tournamentName);
   await page.fill("#tournament-start", "2027-01-01");
@@ -840,7 +841,7 @@ async function createScoringTournament(page, scoringCase, tournamentName) {
   await page.click("#save-tournament");
   await expect(page.locator("#tournament-list")).toContainText(tournamentName);
 
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click("#new-category");
   await page.fill("#category-name", categoryName);
   await page.selectOption("#category-type", "doubles");
@@ -848,7 +849,7 @@ async function createScoringTournament(page, scoringCase, tournamentName) {
   await page.click('button[data-category-action="select"]');
   await expect(page.locator("#participant-context")).toContainText(categoryName);
 
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
   for (let index = 0; index < 6; index += 1) {
     const playerName = `E2E ${scoringCase.label} Player ${String(index + 1).padStart(2, "0")}`;
     await page.click("#add-player");
@@ -869,7 +870,7 @@ async function createScoringTournament(page, scoringCase, tournamentName) {
     await expect(page.locator("#team-list")).toContainText(teamNames[index]);
   }
 
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await page.fill("#group-count", "1");
   await page.fill("#group-size", "3");
   await page.selectOption("#group-allocation-method", "manual");
@@ -883,7 +884,7 @@ async function createScoringTournament(page, scoringCase, tournamentName) {
   await page.click("#approve-groups");
   await expect(page.locator("#group-approval-status")).toHaveText("Groups approved");
 
-  await page.click('nav button[data-tab="settings"]');
+  await openTab(page, "settings");
   await page.fill("#game-points-to-win", String(scoringCase.pointsToWin));
   await page.selectOption("#games-per-match", String(scoringCase.gamesPerMatch));
   await page.fill("#winning-margin", "2");
@@ -892,7 +893,7 @@ async function createScoringTournament(page, scoringCase, tournamentName) {
   await expect(page.locator("#game-points-to-win")).toHaveValue(String(scoringCase.pointsToWin));
   await expect(page.locator("#games-per-match")).toHaveValue(String(scoringCase.gamesPerMatch));
 
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   await page.selectOption("#round-robin-type", "single");
   await page.click("#fixture-config-form button[type='submit']");
   await expect(page.locator("#fixture-list .match-editor")).toHaveCount(3);
@@ -1036,11 +1037,11 @@ for (const scoringCase of configurableScoringCases) {
       : [{ a: target, b: target - 2 }];
     let match = await saveScoringGames(page, teamA, teamB, firstGame);
     await expect(match.row.locator(".match-summary")).toContainText("Match in progress");
-    await page.click('nav button[data-tab="standings"]');
+    await openTab(page, "standings");
     expect(await readScoringStandings(page)).toEqual(
       calculateExpectedScoringStandings(teamNames, records, scoringCase)
     );
-    await page.click('nav button[data-tab="fixtures"]');
+    await openTab(page, "fixtures");
 
     const deuceGames = scoringCase.gamesPerMatch === 1
       ? [{ a: target + 1, b: target - 1 }]
@@ -1076,11 +1077,11 @@ for (const scoringCase of configurableScoringCases) {
       records.push({ teams: [teamA, teamB], games: deuceGames });
     }
 
-    await page.click('nav button[data-tab="standings"]');
+    await openTab(page, "standings");
     expect(await readScoringStandings(page)).toEqual(
       calculateExpectedScoringStandings(teamNames, records, scoringCase)
     );
-    await page.click('nav button[data-tab="fixtures"]');
+    await openTab(page, "fixtures");
 
     const invalidCases = [
       { first: "-1", second: String(target - 2), error: "Game scores must be non-negative whole numbers." },
@@ -1095,11 +1096,11 @@ for (const scoringCase of configurableScoringCases) {
       await match.row.locator('button[data-match-action="save"]').click();
       await expect(match.row.locator(".match-error")).toHaveText(invalidCase.error);
       await expect(match.row.locator(".match-summary")).toHaveText("Not started · Games 0-0 · Points 0-0");
-      await page.click('nav button[data-tab="standings"]');
+      await openTab(page, "standings");
       expect(await readScoringStandings(page)).toEqual(
         calculateExpectedScoringStandings(teamNames, records, scoringCase)
       );
-      await page.click('nav button[data-tab="fixtures"]');
+      await openTab(page, "fixtures");
     }
 
     const cappedGames = scoringCase.gamesPerMatch === 1
@@ -1117,10 +1118,10 @@ for (const scoringCase of configurableScoringCases) {
     await expect(match.row.locator(".match-summary")).toContainText(`Match winner: ${teamA}`);
     records.push({ teams: [teamA, teamC], games: ordinaryGames });
 
-    await page.click('nav button[data-tab="standings"]');
+    await openTab(page, "standings");
     const initialStandings = calculateExpectedScoringStandings(teamNames, records, scoringCase);
     expect(await readScoringStandings(page)).toEqual(initialStandings);
-    await page.click('nav button[data-tab="fixtures"]');
+    await openTab(page, "fixtures");
     await expect(page.locator("#fixture-list .match-editor")).toHaveCount(3);
 
     const replacementGames = scoringCase.gamesPerMatch === 1
@@ -1133,7 +1134,7 @@ for (const scoringCase of configurableScoringCases) {
     await expect(match.row.locator(".match-summary")).toContainText(`Match winner: ${teamB}`);
     records[0] = { teams: [teamA, teamB], games: replacementGames };
     await expect(page.locator("#fixture-list .match-editor")).toHaveCount(3);
-    await page.click('nav button[data-tab="standings"]');
+    await openTab(page, "standings");
     expect(await readScoringStandings(page)).toEqual(
       calculateExpectedScoringStandings(teamNames, records, scoringCase)
     );
@@ -1144,33 +1145,33 @@ test("Scoring settings stay isolated between tournaments", async ({ page }) => {
   const firstCase = { label: "Isolation A", gamesPerMatch: 1, pointsToWin: 15 };
   const secondCase = { label: "Isolation B", gamesPerMatch: 3, pointsToWin: 21 };
   const createTournamentAndCategory = async (name, scoringCase) => {
-    await page.click('nav button[data-tab="tournaments"]');
+    await openTab(page, "tournaments");
     await page.click("#new-tournament");
     await page.fill("#tournament-name", name);
     await page.fill("#tournament-start", "2027-01-01");
     await page.fill("#tournament-end", "2027-12-31");
     await page.selectOption("#tournament-status", "draft");
     await page.click("#save-tournament");
-    await page.click('nav button[data-tab="categories"]');
+    await openTab(page, "categories");
     await page.click("#new-category");
     await page.fill("#category-name", "Men's Doubles");
     await page.selectOption("#category-type", "doubles");
     await page.click("#save-category");
     await page.click('button[data-category-action="select"]');
-    await page.click('nav button[data-tab="settings"]');
+    await openTab(page, "settings");
     await page.fill("#game-points-to-win", String(scoringCase.pointsToWin));
     await page.selectOption("#games-per-match", String(scoringCase.gamesPerMatch));
     await page.click('#scoring-form button[type="submit"]');
   };
   const selectTournamentCategory = async (name) => {
-    await page.click('nav button[data-tab="tournaments"]');
+    await openTab(page, "tournaments");
     const item = page.locator("#tournament-list .list-item").filter({ hasText: name });
     await item.locator('button[data-action="select"]').click();
-    await page.click('nav button[data-tab="categories"]');
+    await openTab(page, "categories");
     await page.locator("#category-list .list-item")
       .filter({ hasText: "Men's Doubles" })
       .locator('button[data-category-action="select"]').click();
-    await page.click('nav button[data-tab="standings"]');
+    await openTab(page, "standings");
   };
 
   await page.goto("/");
@@ -1218,7 +1219,7 @@ test("Persistence: tournament data, results and standings survive browser reload
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText("Badminton Tournament Manager");
   await expect(page.locator("#sync-status")).toBeVisible();
-  await page.click('nav button[data-tab="tournaments"]');
+  await openTab(page, "tournaments");
   await page.click("#new-tournament");
   await page.fill("#tournament-name", tournamentName);
   await page.fill("#tournament-start", "2027-01-01");
@@ -1227,7 +1228,7 @@ test("Persistence: tournament data, results and standings survive browser reload
   await page.click("#save-tournament");
   await expect(page.locator("#tournament-list")).toContainText(tournamentName);
 
-  await page.click('nav button[data-tab="categories"]');
+  await openTab(page, "categories");
   await page.click("#new-category");
   await page.fill("#category-name", categoryName);
   await page.selectOption("#category-type", "doubles");
@@ -1235,14 +1236,14 @@ test("Persistence: tournament data, results and standings survive browser reload
   await page.click('button[data-category-action="select"]');
   await expect(page.locator("#participant-context")).toContainText(categoryName);
 
-  await page.click('nav button[data-tab="settings"]');
+  await openTab(page, "settings");
   await page.fill("#game-points-to-win", String(scoringCase.pointsToWin));
   await page.selectOption("#games-per-match", String(scoringCase.gamesPerMatch));
   await page.fill("#winning-margin", "2");
   await page.fill("#maximum-points", "30");
   await page.click('#scoring-form button[type="submit"]');
 
-  await page.click('nav button[data-tab="participants"]');
+  await openTab(page, "participants");
   for (let index = 0; index < playerNames.length; index += 1) {
     await page.click("#add-player");
     await page.fill("#player-name", playerNames[index]);
@@ -1258,7 +1259,7 @@ test("Persistence: tournament data, results and standings survive browser reload
     await expect(page.locator("#team-list")).toContainText(teamNames[index]);
   }
 
-  await page.click('nav button[data-tab="groups"]');
+  await openTab(page, "groups");
   await page.fill("#group-count", "2");
   await page.fill("#group-size", "7");
   await page.selectOption("#group-allocation-method", "manual");
@@ -1272,7 +1273,7 @@ test("Persistence: tournament data, results and standings survive browser reload
   await page.click("#approve-groups");
   await expect(page.locator("#group-approval-status")).toHaveText("Groups approved");
 
-  await page.click('nav button[data-tab="fixtures"]');
+  await openTab(page, "fixtures");
   await page.selectOption("#round-robin-type", "single");
   await page.click("#fixture-config-form button[type='submit']");
   await expect(page.locator("#fixture-list .match-editor")).toHaveCount(42);
@@ -1308,16 +1309,16 @@ test("Persistence: tournament data, results and standings survive browser reload
   };
 
   const verifyPersistedData = async () => {
-    await page.click('nav button[data-tab="tournaments"]');
+    await openTab(page, "tournaments");
     const tournament = page.locator("#tournament-list .list-item").filter({ hasText: tournamentName });
     await expect(tournament).toHaveCount(1);
     await tournament.locator('button[data-action="select"]').click();
-    await page.click('nav button[data-tab="categories"]');
+    await openTab(page, "categories");
     const category = page.locator("#category-list .list-item").filter({ hasText: categoryName });
     await expect(category).toHaveCount(1);
     await category.locator('button[data-category-action="select"]').click();
 
-    await page.click('nav button[data-tab="participants"]');
+    await openTab(page, "participants");
     await expect(page.locator("#player-list .list-item")).toHaveCount(28);
     await expect(page.locator("#team-list .list-item")).toHaveCount(14);
     for (let index = 0; index < teamNames.length; index += 1) {
@@ -1326,7 +1327,7 @@ test("Persistence: tournament data, results and standings survive browser reload
       await expect(team.locator("p")).toHaveText(`${playerNames[index * 2]} & ${playerNames[index * 2 + 1]}`);
     }
 
-    await page.click('nav button[data-tab="groups"]');
+    await openTab(page, "groups");
     const groupItems = page.locator("#group-list .list-item");
     await expect(groupItems).toHaveCount(2);
     for (const [groupName, expectedTeams, otherTeams] of [
@@ -1340,7 +1341,7 @@ test("Persistence: tournament data, results and standings survive browser reload
       for (const teamName of otherTeams) await expect(group).not.toContainText(teamName);
     }
 
-    await page.click('nav button[data-tab="fixtures"]');
+    await openTab(page, "fixtures");
     const fixtureSections = page.locator("#fixture-list > .list-item");
     await expect(fixtureSections).toHaveCount(2);
     await expect(page.locator("#fixture-list .match-editor")).toHaveCount(42);
@@ -1379,7 +1380,7 @@ test("Persistence: tournament data, results and standings survive browser reload
       );
     }
 
-    await page.click('nav button[data-tab="settings"]');
+    await openTab(page, "settings");
     await expect(page.locator("#game-points-to-win")).toHaveValue("15");
     await expect(page.locator("#games-per-match")).toHaveValue("3");
     await expect(page.locator("#winning-margin")).toHaveValue("2");

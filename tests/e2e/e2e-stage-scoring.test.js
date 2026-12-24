@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { openTab } = require("./helpers.js");
 let n = 0;
 global.window = { crypto: { randomUUID: () => `stage-${++n}` } };
 const Model = require("../../v2-model.js");
@@ -35,14 +36,14 @@ test("stage-specific scoring: group 21-20 ends, semifinal 21-20 continues, final
   page.on("dialog", (d) => d.accept());
   await page.goto("/");
   await page.locator('#tournament-list [data-action="select"]').click();
-  await page.locator('nav button[data-tab="categories"]').click();
+  await openTab(page, "categories");
   await page.locator('button[data-category-action="select"]').click();
 
   // Standings shows only standings; configuration lives in Settings
-  await page.locator('nav button[data-tab="standings"]').click();
+  await openTab(page, "standings");
   await expect(page.locator("#standings #scoring-form")).toHaveCount(0);
   await expect(page.locator("#standings #playoff-config-form")).toHaveCount(0);
-  await page.locator('nav button[data-tab="settings"]').click();
+  await openTab(page, "settings");
   await expect(page.locator("#settings #scoring-form")).toBeVisible();
   await expect(page.locator("#settings #playoff-config-form")).toBeVisible();
   await expect(page.locator("#settings-context")).toContainText("Singles");
@@ -52,7 +53,7 @@ test("stage-specific scoring: group 21-20 ends, semifinal 21-20 continues, final
   await expect(page.locator("#stage-final-target")).toHaveValue("15");
 
   // Semifinal 21-20 is still in progress; final shows best-of-3 rules
-  await page.locator('nav button[data-tab="playoffs"]').click();
+  await openTab(page, "playoffs");
   const sf = page.locator('.match-editor[data-playoff-match-id="SF1"]');
   await expect(sf.locator(".stage-rules")).toContainText("Semifinal rules: 1 game · 21 points · margin 2 · max 30");
   await sf.locator('[data-game-index="0"][data-game-side="1"]').fill("21");
@@ -70,7 +71,7 @@ test("stage-specific scoring: group 21-20 ends, semifinal 21-20 continues, final
   await expect(fin.locator(".stage-rules")).toContainText("Final rules: Best of 3 · 15 points · margin 2 · max 30");
 
   // Group match finishes at 21-20
-  await page.locator('nav button[data-tab="fixtures"]').click();
+  await openTab(page, "fixtures");
   const groupRow = page.locator('.match-editor[data-match-id="m1"]');
   await expect(groupRow.locator(".stage-rules")).toContainText("Group Stage rules: 1 game · 21 points · margin 1 · max 21");
   await groupRow.locator('[data-game-index="0"][data-game-side="1"]').fill("21");
