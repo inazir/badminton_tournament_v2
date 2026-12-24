@@ -1478,7 +1478,7 @@ function renderMatchEditor(match, category, entrantNames, courtOptions, courtCon
   const secondName = entrantNames[match.t2] || "Unknown participant";
   return `
     <div class="match-editor" data-match-id="${escapeHtml(match.id)}" data-match-number="${escapeHtml(TournamentModel.matchNumberOf(match) || "")}">
-      <h4><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)}${category.groups?.[match.groupId] ? ` · ${escapeHtml(category.groups[match.groupId].name)}` : isFixedLeague(category) ? " · League" : ""} · Round ${escapeHtml(match.round)}${match.leg > 1 ? ` · Leg ${escapeHtml(match.leg)}` : ""}: ${escapeHtml(firstName)} vs ${escapeHtml(secondName)}</h4>
+      <h4><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)}${category.groups?.[match.groupId] ? ` · ${escapeHtml(category.groups[match.groupId].name)}` : isFixedLeague(category) ? " · League" : ""} · Round ${escapeHtml(match.round)}${match.leg > 1 ? ` · Leg ${escapeHtml(match.leg)}` : ""}: ${escapeHtml(firstName)} vs ${escapeHtml(secondName)}${pinnedBadge(match)}</h4>
       <div class="match-fields">
         ${renderMatchTimeField(match)}
         <label>Court<select data-field="court">${courtOptions(match.courtId)}</select></label>
@@ -1489,6 +1489,9 @@ function renderMatchEditor(match, category, entrantNames, courtOptions, courtCon
       ${renderMatchSummary(match, category.scoring, firstName, secondName)}
       <div class="form-actions">
         <button class="small-btn" type="button" data-match-action="save">Save match</button>
+        ${match.scheduleLocked
+          ? `<button class="small-btn" type="button" data-match-action="unpin">Unpin</button>`
+          : ""}
         ${match.status === "cancelled"
           ? `<button class="small-btn" type="button" data-match-action="reschedule">Reschedule</button>`
           : ""}
@@ -1534,7 +1537,393 @@ function updateFixedFixtureOptions(category) {
   return plan;
 }
 
-function renderFixtures() { renderReferees();
+// ---- Auto-schedule (whole tournament) -------------------------------------
+// Preview is pure: TournamentModel.planAutoSchedule only returns a plan.
+// Nothing is written until Apply calls applyAutoSchedule and saveV2State.
+let autoSchedulePreviewState = null;
+let autoSchedulePanelTournamentId = undefined;
+const autoSchedulePlayoffFormats = [
+  ["none", "None (no reservation)"],
+  ["semifinal", "Semifinal"],
+  ["semifinal-third-place", "Semifinal + third-place"],
+  ["quarterfinal", "Quarterfinal"],
+  ["single-elimination", "Single elimination"],
+  ["top-4", "Top-4"]
+];
+
+function pinnedBadge(match) {
+  return match.scheduleLocked ? `<span class="pinned-badge">Pinned</span>` : "";
+}
+
+function savedPlayoffPlanEntry(tournament, categoryId) {
+  const plan = tournament.scheduling?.playoffPlan;
+  if (Array.isArray(plan)) return plan.find((entry) => entry?.categoryId === categoryId) || null;
+  return plan && typeof plan === "object" ? plan[categoryId] || null : null;
+}
+
+function defaultAutoScheduleQualifiers(category, format) {
+  const fixed = { semifinal: 4, "semifinal-third-place": 4, "top-4": 4, quarterfinal: 8 }[format];
+  if (fixed) return fixed;
+  const positions = category.qualification?.qualifyingPositions || 2;
+  const total = isFixedLeague(category)
+    ? positions
+    : Object.values(category.groups || {})
+      .reduce((sum, group) => sum + Math.min(positions, (group.entrantIds || []).length), 0);
+  return Math.min(64, Math.max(2, total || 4));
+}
+
+function clearAutoSchedulePreview() {
+  autoSchedulePreviewState = null;
+  const applyButton = document.getElementById("auto-schedule-apply");
+  if (applyButton) applyButton.disabled = true;
+  const area = document.getElementById("auto-schedule-preview-area");
+  if (area) area.innerHTML = "";
+}
+
+function renderAutoSchedulePanel() {
+  const panel = document.getElementById("auto-schedule-panel");
+  if (!panel) return;
+  const tournament = getSelectedTournament();
+  const previewButton = document.getElementById("auto-schedule-preview");
+  const applyButton = document.getElementById("auto-schedule-apply");
+  const planContainer = document.getElementById("auto-schedule-playoff-plan");
+  if (!tournament) {
+    if (autoSchedulePanelTournamentId !== null) {
+      autoSchedulePanelTournamentId = null;
+      clearAutoSchedulePreview();
+      planContainer.innerHTML = `<p class="context-text">Select a tournament first.</p>`;
+    }
+    previewButton.disabled = true;
+    applyButton.disabled = true;
+    return;
+  }
+  previewButton.disabled = false;
+  const sameTournament = autoSchedulePanelTournamentId === tournament.id;
+  const previous = new Map();
+  if (sameTournament) {
+    planContainer.querySelectorAll("[data-auto-playoff-category]").forEach((row) => {
+      previous.set(row.dataset.autoPlayoffCategory, {
+        format: row.querySelector("[data-auto-playoff-format]").value,
+        qualifiers: row.querySelector("[data-auto-playoff-qualifiers]").value
+      });
+    });
+  } else {
+    autoSchedulePanelTournamentId = tournament.id;
+    clearAutoSchedulePreview();
+    document.getElementById("auto-schedule-error").textContent = "";
+    const scheduling = tournament.scheduling || {};
+    document.getElementById("auto-schedule-start").value = scheduling.startTime || "09:00";
+    document.getElementById("auto-schedule-duration").value = scheduling.matchDurationMinutes || 12;
+    document.getElementById("auto-schedule-rest").value = scheduling.minRestMinutes || 12;
+    document.getElementById("auto-schedule-hall-end").value = scheduling.hallEndTime || "";
+    document.getElementById("auto-schedule-knockout-gap").value = scheduling.knockoutGapMinutes ?? 15;
+    document.getElementById("auto-schedule-knockout-duration").value = scheduling.knockoutDurationMinutes || "";
+    document.getElementById("auto-schedule-from").value = scheduling.fromTime || "";
+  }
+  const categories = Object.values(tournament.categories || {});
+  planContainer.innerHTML = categories.length ? categories.map((category) => {
+    const saved = savedPlayoffPlanEntry(tournament, category.id);
+    const prior = previous.get(category.id);
+    const format = prior?.format
+      || (autoSchedulePlayoffFormats.some(([value]) => value === saved?.format) ? saved.format : null)
+      || (autoSchedulePlayoffFormats.some(([value]) => value === category.playoffFormat)
+        ? category.playoffFormat : "none");
+    const qualifiers = prior?.qualifiers || saved?.qualifiers
+      || defaultAutoScheduleQualifiers(category, format);
+    return `
+      <div class="auto-schedule-playoff-row" data-auto-playoff-category="${escapeHtml(category.id)}">
+        <strong>${escapeHtml(category.name)}</strong>
+        <label>Expected playoff format
+          <select data-auto-playoff-format aria-label="Expected playoff format for ${escapeHtml(category.name)}">
+            ${autoSchedulePlayoffFormats.map(([value, label]) =>
+              `<option value="${escapeHtml(value)}"${value === format ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+          </select>
+        </label>
+        <label>Qualifiers
+          <input type="number" min="2" max="64" step="1" value="${escapeHtml(qualifiers)}"
+            data-auto-playoff-qualifiers aria-label="Qualifiers for ${escapeHtml(category.name)}">
+        </label>
+      </div>`;
+  }).join("") : `<p class="context-text">No categories yet.</p>`;
+  applyButton.disabled = !autoSchedulePreviewState
+    || autoSchedulePreviewState.tournamentId !== tournament.id;
+}
+
+function readAutoScheduleOptions() {
+  const value = (id) => document.getElementById(id).value.trim();
+  const timeField = (id, label, required) => {
+    const raw = value(id);
+    if (!raw && !required) return null;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(raw)) throw new Error(`Enter a valid ${label}.`);
+    return raw;
+  };
+  const intField = (id, label, minimum, maximum, fallback) => {
+    const raw = value(id);
+    if (raw === "" && fallback !== undefined) return fallback;
+    const number = Number(raw);
+    if (!Number.isInteger(number) || number < minimum || number > maximum) {
+      throw new Error(`${label} must be a whole number between ${minimum} and ${maximum}.`);
+    }
+    return number;
+  };
+  const tournament = getSelectedTournament();
+  const playoffPlan = {};
+  document.querySelectorAll("#auto-schedule-playoff-plan [data-auto-playoff-category]")
+    .forEach((row) => {
+      const categoryId = row.dataset.autoPlayoffCategory;
+      const category = tournament?.categories?.[categoryId];
+      const format = row.querySelector("[data-auto-playoff-format]").value;
+      const rawQualifiers = row.querySelector("[data-auto-playoff-qualifiers]").value.trim();
+      let qualifiers = Number(rawQualifiers);
+      if (format === "none") {
+        qualifiers = Number.isInteger(qualifiers)
+          ? Math.min(64, Math.max(2, qualifiers)) : 4;
+      } else if (!Number.isInteger(qualifiers) || qualifiers < 2 || qualifiers > 64) {
+        throw new Error(`Qualifiers for ${category?.name || "a category"} must be a whole number between 2 and 64.`);
+      }
+      playoffPlan[categoryId] = { format, qualifiers };
+    });
+  return {
+    startTime: timeField("auto-schedule-start", "start time", true),
+    matchDurationMinutes: intField("auto-schedule-duration", "Match duration", 1, 120),
+    minRestMinutes: intField("auto-schedule-rest", "Minimum rest", 0, 120),
+    // Empty string (not null) so clearing a saved optional value wins over
+    // the model's saved-settings fallback.
+    hallEndTime: timeField("auto-schedule-hall-end", "hall end time", false) || "",
+    knockoutGapMinutes: intField("auto-schedule-knockout-gap", "Knockout break", 0, 240, 15),
+    knockoutDurationMinutes: value("auto-schedule-knockout-duration") === ""
+      ? "" : intField("auto-schedule-knockout-duration", "Knockout duration", 1, 120),
+    fromTime: timeField("auto-schedule-from", "from time", false) || "",
+    playoffPlan
+  };
+}
+
+function autoScheduleMinutes(time) {
+  const match = String(time || "").match(/^(\d{1,2}):(\d{2})/);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+function autoScheduleAssignmentLine(tournament, assignment) {
+  const when = assignment.time
+    || [assignment.start, assignment.end].filter(Boolean).join("–") || "—";
+  const court = assignment.courtName
+    || tournament.courts?.[assignment.courtId]?.name || assignment.courtId || "No court";
+  const category = tournament.categories?.[assignment.categoryId];
+  let label = assignment.label || "";
+  if (!label && assignment.matchId && category) {
+    const match = category.matches?.[assignment.matchId]
+      || category.playoffs?.matches?.[assignment.matchId];
+    if (match) label = matchCode(match);
+  }
+  label = label || "Match";
+  const extras = [];
+  if (category?.name && !label.includes(category.name)) extras.push(category.name);
+  if (assignment.stage && !label.toLowerCase().includes(String(assignment.stage).toLowerCase())) {
+    extras.push({ group: "Group", playoff: "Playoff" }[assignment.stage]
+      || stageLabel(assignment.stage));
+  }
+  return `<li><strong>${escapeHtml(when)} · ${escapeHtml(court)}</strong>`
+    + `<span>${escapeHtml(label)}${extras.length ? ` · ${escapeHtml(extras.join(" · "))}` : ""}</span>`
+    + `${assignment.reservation ? `<span class="pinned-badge">Playoff reservation</span>` : ""}</li>`;
+}
+
+function renderAutoSchedulePreview(tournament, plan, options) {
+  const assignments = Array.isArray(plan.assignments) ? plan.assignments.slice() : [];
+  const seen = new Set(assignments.map((a) =>
+    [a.categoryId, a.matchId, a.start || a.time, a.courtId, a.label].join("|")));
+  (Array.isArray(plan.reservations) ? plan.reservations : []).forEach((reservation) => {
+    const entry = { ...reservation, reservation: reservation.reservation ?? true };
+    const key = [entry.categoryId, entry.matchId, entry.start || entry.time,
+      entry.courtId, entry.label].join("|");
+    if (!seen.has(key)) { seen.add(key); assignments.push(entry); }
+  });
+  const startMinutes = (a) => typeof a.start === "number"
+    ? a.start : autoScheduleMinutes(a.start || a.time) ?? Number.MAX_SAFE_INTEGER;
+  assignments.sort((left, right) => startMinutes(left) - startMinutes(right)
+    || String(left.courtName || left.courtId || "").localeCompare(String(right.courtName || right.courtId || "")));
+  const unscheduled = Array.isArray(plan.unscheduled) ? plan.unscheduled : [];
+  const sharedNames = Array.isArray(plan.sharedNames) ? plan.sharedNames : [];
+  const finishTime = plan.finishTime
+    || assignments.map((a) => a.end).filter(Boolean).sort().pop() || "";
+  let overrunMinutes = null;
+  if (typeof plan.hallOverrun === "number") overrunMinutes = plan.hallOverrun;
+  else if (plan.hallOverrun && typeof plan.hallOverrun === "object") {
+    overrunMinutes = plan.hallOverrun.minutes ?? plan.hallOverrun.overrunMinutes ?? null;
+  }
+  const finishMinutes = autoScheduleMinutes(finishTime);
+  const hallEndMinutes = autoScheduleMinutes(options.hallEndTime);
+  if (overrunMinutes === null && finishMinutes !== null && hallEndMinutes !== null
+      && finishMinutes > hallEndMinutes) {
+    overrunMinutes = finishMinutes - hallEndMinutes;
+  }
+  const hasOverrun = Boolean(plan.hallOverrun) || (overrunMinutes !== null && overrunMinutes > 0);
+  const reducedRest = options.minRestMinutes > 1
+    ? Math.floor(options.minRestMinutes / 2) : 0;
+  const describe = (item, fallback) => {
+    if (typeof item === "string") return item;
+    if (!item || typeof item !== "object") return fallback;
+    const name = item.label || item.name || item.matchId || fallback;
+    const detail = item.reason || item.message
+      || (Array.isArray(item.categories) ? item.categories.join(", ") : "")
+      || (Array.isArray(item.categoryNames) ? item.categoryNames.join(", ") : "");
+    return detail ? `${name} — ${detail}` : name;
+  };
+  // Unscheduled entries are "categoryId:stage:matchId" keys.
+  const describeUnscheduled = (item) => {
+    if (typeof item !== "string") return describe(item, "Match");
+    const [categoryId, stage, ...rest] = item.split(":");
+    const matchId = rest.join(":");
+    const category = tournament.categories?.[categoryId];
+    if (!category || !matchId) return item;
+    const match = category.matches?.[matchId] || category.playoffs?.matches?.[matchId];
+    if (match) return `${category.name} ${matchCode(match)}${match.title ? ` ${match.title}` : ""}`;
+    return `${category.name} ${stage === "playoff" ? "playoff reservation" : "match"} (${matchId})`;
+  };
+  document.getElementById("auto-schedule-preview-area").innerHTML = `
+    <h3>Preview</h3>
+    <p>${assignments.length} assignment(s) · Finish ${escapeHtml(finishTime || "—")}`
+    + `${unscheduled.length ? ` · ${unscheduled.length} unscheduled` : ""}</p>
+    ${hasOverrun ? `<p class="auto-schedule-warning">Hall overrun: play finishes`
+      + `${overrunMinutes ? ` ${escapeHtml(overrunMinutes)} minute(s)` : ""} after the hall end`
+      + `${options.hallEndTime ? ` (${escapeHtml(options.hallEndTime)})` : ""}.</p>`
+      + (options.minRestMinutes > 0
+        ? `<button class="secondary-btn" type="button" data-auto-schedule-reduced-rest="${escapeHtml(reducedRest)}">Preview with ${reducedRest} min rest</button>`
+        : "") : ""}
+    ${assignments.length
+      ? `<ul class="auto-schedule-assignments">${assignments.map((a) =>
+          autoScheduleAssignmentLine(tournament, a)).join("")}</ul>`
+      : `<p class="context-text">No assignments in this preview.</p>`}
+    ${unscheduled.length ? `<h3>Unscheduled</h3><ul>${unscheduled.map((item) =>
+      `<li>${escapeHtml(describeUnscheduled(item))}</li>`).join("")}</ul>` : ""}
+    ${sharedNames.length ? `<h3>Shared names</h3>
+      <p class="context-text">These names appear in more than one category and are treated as the same person for rest:</p>
+      <ul>${sharedNames.map((item) => `<li>${escapeHtml(describe(item, "Name"))}</li>`).join("")}</ul>` : ""}
+  `;
+}
+
+function previewAutoSchedule() {
+  const tournament = getSelectedTournament();
+  const errorElement = document.getElementById("auto-schedule-error");
+  errorElement.textContent = "";
+  if (!tournament) { errorElement.textContent = "Select a tournament first."; return; }
+  if (typeof TournamentModel.planAutoSchedule !== "function") {
+    errorElement.textContent = "Auto-schedule is not available yet.";
+    return;
+  }
+  try {
+    const options = readAutoScheduleOptions();
+    const plan = TournamentModel.planAutoSchedule(tournament, options);
+    autoSchedulePreviewState = {
+      tournamentId: tournament.id, plan, options: JSON.parse(JSON.stringify(options))
+    };
+    renderAutoSchedulePreview(tournament, plan, options);
+    document.getElementById("auto-schedule-apply").disabled = false;
+  } catch (error) {
+    clearAutoSchedulePreview();
+    errorElement.textContent = error.message || "Auto-schedule preview failed.";
+  }
+}
+
+function applyAutoSchedulePreview() {
+  const tournament = getSelectedTournament();
+  const errorElement = document.getElementById("auto-schedule-error");
+  const state = autoSchedulePreviewState;
+  if (!tournament || !state || state.tournamentId !== tournament.id) {
+    clearAutoSchedulePreview();
+    errorElement.textContent = "Preview the auto-schedule again before applying.";
+    return;
+  }
+  const replacing = (state.plan.assignments || []).filter((assignment) => {
+    if (assignment.reservation || !assignment.matchId) return false;
+    const category = tournament.categories?.[assignment.categoryId];
+    const match = category?.matches?.[assignment.matchId]
+      || category?.playoffs?.matches?.[assignment.matchId];
+    if (!match || match.scheduleLocked) return false;
+    if (!(match.time || match.courtId || match.court)) return false;
+    return (assignment.time && assignment.time !== match.time)
+      || (assignment.courtId && assignment.courtId !== match.courtId)
+      || (!assignment.time && !assignment.courtId);
+  }).length;
+  if (replacing && !window.confirm(
+    `Auto-schedule will replace the existing time/court on ${replacing} match(es) that are not pinned. Continue?`)) {
+    return;
+  }
+  let changed;
+  try {
+    changed = TournamentModel.applyAutoSchedule(tournament, state.plan, state.options);
+  } catch (error) {
+    if (/stale|changed|fingerprint|out.of.date|preview again/i.test(error.message || "")) {
+      clearAutoSchedulePreview();
+      errorElement.textContent = "The schedule changed since this preview. Please preview again.";
+    } else {
+      errorElement.textContent = error.message || "Auto-schedule could not be applied.";
+    }
+    return;
+  }
+  autoSchedulePreviewState = null;
+  errorElement.textContent = "";
+  // Absent optional settings, not null, so storage validation accepts them.
+  if (tournament.scheduling) {
+    if (!tournament.scheduling.hallEndTime) delete tournament.scheduling.hallEndTime;
+    if (!tournament.scheduling.knockoutDurationMinutes) {
+      delete tournament.scheduling.knockoutDurationMinutes;
+    }
+  }
+  saveV2State();
+  renderApplication();
+  const changedCount = typeof changed === "number" ? changed
+    : Array.isArray(changed) ? changed.length : null;
+  document.getElementById("auto-schedule-preview-area").innerHTML =
+    `<p class="context-text">Auto-schedule applied${changedCount !== null
+      ? ` (${changedCount} change(s))` : ""}.</p>`;
+  document.getElementById("auto-schedule-apply").disabled = true;
+}
+
+function fillPlayoffReservationsAndWarn(category) {
+  const tournament = getSelectedTournament();
+  if (!tournament || typeof TournamentModel.fillPlayoffReservations !== "function") return;
+  try {
+    const result = TournamentModel.fillPlayoffReservations(tournament, category);
+    if (result?.warning) window.alert(result.warning);
+  } catch (error) {
+    window.alert(`Playoff reservations could not be filled: ${error.message}`);
+  }
+}
+
+document.getElementById("auto-schedule-preview")
+  .addEventListener("click", previewAutoSchedule);
+document.getElementById("auto-schedule-apply")
+  .addEventListener("click", applyAutoSchedulePreview);
+document.getElementById("auto-schedule-cancel").addEventListener("click", () => {
+  clearAutoSchedulePreview();
+  document.getElementById("auto-schedule-error").textContent = "";
+});
+document.getElementById("auto-schedule-preview-area").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-auto-schedule-reduced-rest]");
+  if (!button) return;
+  document.getElementById("auto-schedule-rest").value = button.dataset.autoScheduleReducedRest;
+  previewAutoSchedule();
+});
+document.getElementById("auto-schedule-playoff-plan").addEventListener("change", (event) => {
+  const select = event.target.closest("[data-auto-playoff-format]");
+  if (!select) return;
+  const fixed = { semifinal: 4, "semifinal-third-place": 4, "top-4": 4, quarterfinal: 8 }[select.value];
+  if (fixed) {
+    select.closest("[data-auto-playoff-category]")
+      .querySelector("[data-auto-playoff-qualifiers]").value = fixed;
+  }
+});
+["input", "change"].forEach((type) =>
+  document.getElementById("auto-schedule-panel").addEventListener(type, (event) => {
+    if (event.target.closest("#auto-schedule-preview-area")) return;
+    if (!autoSchedulePreviewState) return;
+    autoSchedulePreviewState = null;
+    document.getElementById("auto-schedule-apply").disabled = true;
+    document.getElementById("auto-schedule-preview-area").innerHTML =
+      `<p class="context-text">Options changed — preview again before applying.</p>`;
+  }));
+
+function renderFixtures() { renderReferees(); renderAutoSchedulePanel();
   const tournament = getSelectedTournament();
   const category = getSelectedCategory();
   const context = document.getElementById("fixture-context");
@@ -1728,6 +2117,12 @@ document.addEventListener("click", (event) => { try { if(!event.target.closest?.
     saveV2State();
     return;
   }
+  if (button.dataset.matchAction === "unpin") {
+    delete match.scheduleLocked;
+    renderFixtures();
+    saveV2State();
+    return;
+  }
   if (button.dataset.matchAction !== "save") return;
   errorElement.textContent = "Saving match…";
 
@@ -1792,6 +2187,8 @@ document.addEventListener("click", (event) => { try { if(!event.target.closest?.
     category.playoffs = {};
     category.champion = null;
   }
+  const scheduleChanged = (match.time || "") !== value("time")
+    || (match.courtId || "") !== value("court");
   Object.assign(match, {
     time: value("time"),
     courtId: value("court"),
@@ -1819,6 +2216,7 @@ document.addEventListener("click", (event) => { try { if(!event.target.closest?.
   const _re=TournamentModel.validateRefereeAssignment(getSelectedTournament(),match,_ra);
   if(_re){errorElement.textContent=_re;return;}
   match.referees=_ra;
+  if (scheduleChanged) match.scheduleLocked = true;
   matchDrafts.delete(matchId);
   saveV2State();
   renderFixtures();
@@ -2588,7 +2986,10 @@ function renderPlayoffs() {
         const isReady = Boolean(firstId && secondId && firstId !== secondId);
         return `
           <div class="match-editor" data-playoff-match-id="${escapeHtml(match.id)}" data-match-number="${escapeHtml(TournamentModel.matchNumberOf(match) || "")}">
-            <h4><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)} · ${escapeHtml(match.title)}</h4>
+            <h4><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)} · ${escapeHtml(match.title)}${pinnedBadge(match)}</h4>
+            ${match.scheduleLocked
+              ? `<button class="small-btn" type="button" data-playoff-action="unpin">Unpin</button>`
+              : ""}
             ${isBye ? `<p class="context-text">${escapeHtml(firstId ? firstName : secondName)} receives a bye and advances.</p>` : ""}
             <p class="fixture-match"><span>${escapeHtml(firstName)}</span><strong>vs</strong><span>${escapeHtml(secondName)}</span></p>
             ${isReady ? `
@@ -3005,6 +3406,7 @@ document.getElementById("playoff-config-form").addEventListener("submit", (event
     category.qualification.qualifyingPositions = positions;
     category.playoffFormat = format;
     category.champion = null;
+    fillPlayoffReservationsAndWarn(category);
     document.getElementById("playoff-format-error").textContent = "";
     errorElement.textContent = "";
     renderStandings();
@@ -3090,6 +3492,7 @@ document.getElementById("playoff-config-form").addEventListener("submit", (event
   category.qualification.qualifyingPositions = positions;
   category.playoffFormat = format;
   category.champion = null;
+  fillPlayoffReservationsAndWarn(category);
   document.getElementById("playoff-format-error").textContent = "";
   errorElement.textContent = "";
   renderStandings();
@@ -3098,13 +3501,20 @@ document.getElementById("playoff-config-form").addEventListener("submit", (event
 });
 
 document.getElementById("playoff-list").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-playoff-action='save']");
+  const button = event.target.closest(
+    "button[data-playoff-action='save'], button[data-playoff-action='unpin']");
   if (!button) return;
   const row = button.closest(".match-editor");
   const category = getSelectedCategory();
   const playoffs = category && category.playoffs;
   const match = playoffs && playoffs.matches[row.dataset.playoffMatchId];
   if (!match) return;
+  if (button.dataset.playoffAction === "unpin") {
+    delete match.scheduleLocked;
+    renderPlayoffs();
+    saveV2State();
+    return;
+  }
 
   const firstId = TournamentModel.resolvePlayoffParticipant(playoffs, match.t1);
   const secondId = TournamentModel.resolvePlayoffParticipant(playoffs, match.t2);
@@ -3136,6 +3546,8 @@ document.getElementById("playoff-list").addEventListener("click", (event) => {
     }
     TournamentModel.clearPlayoffDependents(playoffs, match.id);
   }
+  const scheduleChanged = (match.time || "") !== value("time")
+    || (match.courtId || "") !== value("court");
   Object.assign(match, {
     time: value("time"),
     courtId: value("court"),
@@ -3143,6 +3555,7 @@ document.getElementById("playoff-list").addEventListener("click", (event) => {
     games: scoreResult.games,
     legacySingleGame: scoreChanged ? false : Boolean(match.legacySingleGame)
   });
+  if (scheduleChanged) match.scheduleLocked = true;
   category.champion = null;
   renderPlayoffs();
   saveV2State();
