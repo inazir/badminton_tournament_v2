@@ -649,3 +649,52 @@ test("legacy match time ranges render as editable text and validate safely", () 
   assert.equal(vm.runInContext('isValidMatchTime("10:20-10:00")', context), false);
   assert.equal(vm.runInContext('isValidMatchTime("25:00")', context), false);
 });
+
+test("auto-schedule settings and match locks validate and round-trip in backups", () => {
+  const store = createValidStore();
+  const tournament = store.tournaments["tournament-a"];
+  tournament.scheduling = {
+    matchDurationMinutes: 12,
+    minRestMinutes: 12,
+    startTime: "09:00",
+    hallEndTime: "19:30",
+    knockoutGapMinutes: 24,
+    knockoutDurationMinutes: 15,
+    warningsEnabled: true,
+    playoffPlan: { "category-a": { format: "single-elimination", qualifiers: 4 } },
+    reservations: { "court-1": [{ startTime: "12:00", endTime: "12:30" }] }
+  };
+  tournament.categories["category-a"].matches["match-a"].scheduleLocked = true;
+  const backup = storage.exportBackup(store);
+  const imported = storage.parseBackup(backup);
+  assert.deepEqual(clone(imported), clone(store));
+
+  const invalid = (mutate, pattern) => {
+    const candidate = clone(store);
+    mutate(candidate.tournaments["tournament-a"]);
+    assert.throws(() => storage.validateStore(candidate), pattern);
+  };
+  invalid((t) => { t.scheduling = "fast"; }, /scheduling/);
+  invalid((t) => { t.scheduling.matchDurationMinutes = 0; }, /matchDurationMinutes/);
+  invalid((t) => { t.scheduling.minRestMinutes = 121; }, /minRestMinutes/);
+  invalid((t) => { t.scheduling.knockoutGapMinutes = 241; }, /knockoutGapMinutes/);
+  invalid((t) => { t.scheduling.knockoutDurationMinutes = 121; }, /knockoutDurationMinutes/);
+  invalid((t) => { t.scheduling.startTime = "9am"; }, /startTime/);
+  invalid((t) => { t.scheduling.hallEndTime = "24:00"; }, /hallEndTime/);
+  invalid((t) => { t.scheduling.warningsEnabled = "yes"; }, /warningsEnabled/);
+  invalid((t) => { t.scheduling.playoffPlan["category-a"].qualifiers = 1; }, /qualifiers/);
+  invalid((t) => { t.scheduling.playoffPlan["category-a"].format = 4; }, /format/);
+  invalid((t) => { t.scheduling.reservations = []; }, /reservations/);
+  invalid((t) => {
+    t.categories["category-a"].matches["match-a"].scheduleLocked = "yes";
+  }, /scheduleLocked/);
+  invalid((t) => {
+    const playoff = Object.values(t.categories["category-a"].playoffs.matches)[0];
+    playoff.scheduleLocked = 1;
+  }, /scheduleLocked/);
+
+  // Absent scheduling stays valid (app defaults apply).
+  const bare = createValidStore();
+  delete bare.tournaments["tournament-a"].scheduling;
+  assert.doesNotThrow(() => storage.validateStore(bare));
+});

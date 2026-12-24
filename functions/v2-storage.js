@@ -149,6 +149,67 @@ const TournamentStorage = ((TournamentModel) => {
     if (match.matchNumber !== undefined) requireInteger(match.matchNumber, `${path}.matchNumber`, 1);
   }
 
+  // Optional auto-schedule settings. Absent (or null) means app
+  // defaults; present fields must be in range, unknown fields are
+  // kept for forward compatibility. Both the current field names
+  // (matchDurationMinutes/minRestMinutes) and the short aliases are
+  // accepted so older and newer saves validate alike.
+  function validateScheduling(scheduling, path) {
+    if (scheduling === undefined || scheduling === null) return;
+    requireRecord(scheduling, path);
+    const numericRanges = [
+      [["duration", "matchDurationMinutes"], 1, 120],
+      [["rest", "minRestMinutes", "restMinutes"], 0, 120],
+      [["knockoutGap", "knockoutGapMinutes"], 0, 240],
+      [["knockoutDuration", "knockoutDurationMinutes"], 1, 120]
+    ];
+    numericRanges.forEach(([fields, minimum, maximum]) => {
+      fields.forEach((field) => {
+        const value = scheduling[field];
+        if (value !== undefined
+            && (typeof value !== "number" || !Number.isFinite(value)
+              || value < minimum || value > maximum)) {
+          throw new TypeError(
+            `Invalid scheduling value at ${path}.${field}; expected ${minimum}-${maximum}.`);
+        }
+      });
+    });
+    ["startTime", "hallEndTime"].forEach((field) => {
+      const value = scheduling[field];
+      if (value !== undefined && value !== ""
+          && (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) {
+        throw new TypeError(`Invalid scheduling time at ${path}.${field}; expected HH:MM.`);
+      }
+    });
+    if (scheduling.warningsEnabled !== undefined
+        && typeof scheduling.warningsEnabled !== "boolean") {
+      throw new TypeError(`Invalid scheduling warnings toggle at ${path}.warningsEnabled.`);
+    }
+    if (scheduling.playoffPlan !== undefined) {
+      requireRecord(scheduling.playoffPlan, `${path}.playoffPlan`);
+      Object.entries(scheduling.playoffPlan).forEach(([categoryId, plan]) => {
+        const planPath = `${path}.playoffPlan.${categoryId}`;
+        requireRecord(plan, planPath);
+        if (plan.format !== undefined) requireString(plan.format, `${planPath}.format`);
+        if (plan.qualifiers !== undefined
+            && (!Number.isSafeInteger(plan.qualifiers)
+              || plan.qualifiers < 2 || plan.qualifiers > 64)) {
+          throw new TypeError(
+            `Invalid playoff qualifiers at ${planPath}.qualifiers; expected 2-64.`);
+        }
+      });
+    }
+    if (scheduling.reservations !== undefined) {
+      requireRecord(scheduling.reservations, `${path}.reservations`);
+    }
+  }
+
+  function validateScheduleLocked(match, path) {
+    if (match.scheduleLocked !== undefined && typeof match.scheduleLocked !== "boolean") {
+      throw new TypeError(`Invalid schedule lock marker at ${path}.scheduleLocked.`);
+    }
+  }
+
   function validateGameScores(match, scoring, path) {
     if (!Array.isArray(match.games)) throw new TypeError(`Invalid game scores at ${path}.`);
     match.games.forEach((game, index) => {
@@ -232,6 +293,7 @@ const TournamentStorage = ((TournamentModel) => {
       if (match.time !== undefined) requireString(match.time, `${matchPath}.time`, true);
       if (match.court !== undefined) requireString(match.court, `${matchPath}.court`, true);
       if (match.courtId !== undefined) requireString(match.courtId, `${matchPath}.courtId`, true);
+      validateScheduleLocked(match, matchPath);
       validateGameScores(match, scoring, matchPath);
       const pair = [match.t1, match.t2].sort();
       const fixtureType = fixtures?.groups?.[match.groupId]?.roundRobinType || fixtures?.roundRobinType;
@@ -366,6 +428,7 @@ const TournamentStorage = ((TournamentModel) => {
       if (match.time !== undefined) requireString(match.time, `${matchPath}.time`, true);
       if (match.court !== undefined) requireString(match.court, `${matchPath}.court`, true);
       if (match.courtId !== undefined) requireString(match.courtId, `${matchPath}.courtId`, true);
+      validateScheduleLocked(match, matchPath);
       if (!Array.isArray(match.games)) throw new TypeError(`Invalid playoff games at ${matchPath}.`);
       validatePlayoffParticipant(match.t1, `${matchPath}.t1`, entrants, playoffs.matches);
       validatePlayoffParticipant(match.t2, `${matchPath}.t2`, entrants, playoffs.matches);
@@ -644,6 +707,7 @@ const TournamentStorage = ((TournamentModel) => {
           && !TournamentModel.isValidTieBreakerOrder(tournament.tieBreakers)) {
         throw new TypeError(`Invalid tournament tie-breaker order at ${path}.tieBreakers.`);
       }
+      validateScheduling(tournament.scheduling, `${path}.scheduling`);
       validateEntityMap(tournament.categories, `${path}.categories`, validateCategory);
       // A policy-v2 category following the tournament default (source
       // "tournament" or missing) must carry that default as its effective

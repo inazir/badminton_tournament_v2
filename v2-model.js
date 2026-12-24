@@ -2309,32 +2309,669 @@ const TournamentModel = (() => {
     return { start, end: end === null ? start : end };
   }
 
+  // ---- Auto-scheduling -------------------------------------------------
+  // Deterministic court/time planner (merged from the Claude prototype in
+  // .tmp-sched/v2-schedule.js). Pure: no DOM, no Date, no randomness.
+  // All times are minutes after midnight.
+  // matches: [{key, order, players:[], pool?:[], category, deps?:[],
+  //            gapAfterDeps?, duration?, fixed?:{start,end,court}}]
+  // (pool = possible players of an unresolved knockout match)
+  // options: {courts:[ids], start, duration, rest}
+  function planSchedule(matches, options) {
+    const { courts, start, duration, rest = 0 } = options || {};
+    if (!Array.isArray(matches)) throw new TypeError("Matches are required.");
+    if (!courts || !courts.length || !(duration > 0)) throw new RangeError("Courts and a positive match duration are required.");
+    const all = matches.slice().sort((a, b) => a.order - b.order);
+    const byKey = new Map(all.map((m) => [m.key, m]));
+    const placed = new Map();
+    all.forEach((m) => { if (m.fixed) placed.set(m.key, { ...m.fixed }); });
+    const who = (m) => (m.pool || m.players || []);
+    // Two unresolved knockouts of one category and round never share a player.
+    const clash = (a, b) => {
+      if (a.pool && b.pool && a.category === b.category) return false;
+      const set = new Set(who(a));
+      return who(b).some((p) => set.has(p));
+    };
+    const length = (m) => m.duration || duration;
+    const load = {};
+    all.forEach((m) => { if (!placed.has(m.key)) (m.players || []).forEach((p) => { load[p] = (load[p] || 0) + 1; }); });
+    const lastEnd = {};
+
+    let t = start;
+    for (let guard = 0; guard < 10000 && placed.size < all.length; guard += 1) {
+      const booked = [...placed].map(([key, slot]) => ({ m: byKey.get(key), ...slot }));
+      const free = courts.filter((c) => !booked.some((b) => b.court === c && b.start <= t && t < b.end));
+      const playable = all.filter((m) => !placed.has(m.key)
+        && (m.deps || []).every((d) => !byKey.has(d)
+          || (placed.has(d) && placed.get(d).end + (m.gapAfterDeps || 0) <= t))
+        && !booked.some((b) => clash(m, b.m) && t < b.end + rest && b.start < t + length(m) + rest));
+      const urgency = (m) => Math.max(0, ...(m.players || []).map((p) => load[p] || 0));
+      const idle = (m) => Math.min(...(m.players || []).map((p) => (lastEnd[p] ?? -1e6)), 1e6);
+      playable.sort((a, b) => urgency(b) - urgency(a) || idle(a) - idle(b) || a.order - b.order);
+
+      const chosen = [];
+      const open = free.slice();
+      for (const m of playable) {
+        if (!open.length) break;
+        if (chosen.some((c) => clash(m, c.m))) continue;
+        const usable = open.filter((c) => !booked.some((b) => b.court === c && b.start < t + length(m) && t < b.end));
+        if (!usable.length) continue;
+        chosen.push({ m, court: usable[0] });
+        open.splice(open.indexOf(usable[0]), 1);
+      }
+      chosen.forEach(({ m, court }) => {
+        placed.set(m.key, { start: t, end: t + length(m), court });
+        (m.players || []).forEach((p) => { load[p] -= 1; lastEnd[p] = t + length(m); });
+      });
+      const events = [...placed.values()].flatMap((s) => [s.end, s.end + rest]);
+      all.forEach((m) => { if (m.gapAfterDeps) (m.deps || []).forEach((d) => { if (placed.has(d)) events.push(placed.get(d).end + m.gapAfterDeps); }); });
+      const next = Math.min(...events.filter((v) => v > t));
+      if (!Number.isFinite(next)) break;
+      t = next;
+    }
+    balanceScheduleCourts(byKey, placed, courts);
+    const slots = Object.fromEntries(placed);
+    return {
+      slots,
+      unscheduled: all.filter((m) => !placed.has(m.key)).map((m) => m.key),
+      finish: Math.max(start, ...[...placed.values()].map((s) => s.end))
+    };
+  }
+
+  // Swap courts between matches that start and end together while it evens out court use.
+  function balanceScheduleCourts(byKey, placed, courts) {
+    const use = {};
+    const add = (m, court, n) => (m.players || []).forEach((p) => {
+      use[p] = use[p] || {};
+      use[p][court] = (use[p][court] || 0) + n;
+    });
+    const cost = (m, court) => (m.players || []).reduce((sum, p) => sum + (use[p]?.[court] || 0), 0);
+    placed.forEach((s, key) => add(byKey.get(key), s.court, 1));
+    const movable = [...placed.keys()].filter((k) => !byKey.get(k).fixed);
+    for (let pass = 0, changed = true; changed && pass < 20; pass += 1) {
+      changed = false;
+      for (const key of movable) {
+        const a = byKey.get(key), sa = placed.get(key);
+        for (const court of courts) {
+          if (court === sa.court) continue;
+          const overlapping = [...placed].filter(([k, s]) => k !== key && s.court === court && s.start < sa.end && sa.start < s.end);
+          let other = null;
+          if (overlapping.length) {
+            const [k, s] = overlapping[0];
+            if (overlapping.length > 1 || byKey.get(k).fixed || s.start !== sa.start || s.end !== sa.end) continue;
+            other = { m: byKey.get(k), s };
+          }
+          const from = sa.court;
+          add(a, from, -1); if (other) add(other.m, court, -1);
+          const before = cost(a, from) + (other ? cost(other.m, court) : 0);
+          const after = cost(a, court) + (other ? cost(other.m, from) : 0);
+          if (after < before) { sa.court = court; if (other) other.s.court = from; changed = true; }
+          add(a, sa.court, 1); if (other) add(other.m, other.s.court, 1);
+        }
+      }
+    }
+  }
+
+  // "HH:MM" -> minutes after midnight, or null when invalid.
+  function parseScheduleTime(value) {
+    if (typeof value !== "string") return null;
+    const match = value.trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours > 23 || minutes > 59) return null;
+    return hours * 60 + minutes;
+  }
+
+  // Minutes after midnight -> "HH:MM"; null outside 00:00-23:59.
+  function formatScheduleTime(minutes) {
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1439) return null;
+    const hours = Math.floor(minutes / 60);
+    return `${String(hours).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  }
+
+  // "HH:MM" or "HH:MM-HH:MM" -> {start, end|null}, or null when invalid.
+  function parseScheduleRange(value) {
+    if (typeof value !== "string") return null;
+    const match = value.trim().match(/^(\d{1,2}:\d{2})(?:\s*(?:-|–|—)\s*(\d{1,2}:\d{2}))?$/);
+    if (!match) return null;
+    const start = parseScheduleTime(match[1]);
+    if (start === null) return null;
+    const end = match[2] ? parseScheduleTime(match[2]) : null;
+    if (match[2] && end === null) return null;
+    return { start, end };
+  }
+
+  function normalizePlayerName(name) {
+    return String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  }
+
+  // Player identities for one entrant: team playerIds resolved to participant
+  // names, singles participant name; entrant id as the fallback identity.
+  function entrantPlayerNames(category, entrantId) {
+    if (typeof entrantId !== "string" || !entrantId) return [];
+    const team = category?.teams?.[entrantId];
+    if (team) {
+      const names = (team.playerIds || []).map((playerId) => {
+        const participant = category.participants?.[playerId];
+        return participant?.name ? normalizePlayerName(participant.name) : normalizePlayerName(playerId);
+      }).filter(Boolean);
+      return names.length ? [...new Set(names)] : [normalizePlayerName(entrantId)];
+    }
+    const participant = category?.participants?.[entrantId];
+    return [participant?.name ? normalizePlayerName(participant.name) : normalizePlayerName(entrantId)];
+  }
+
+  // Every player identity registered in a category (the unresolved-knockout pool).
+  function categoryPlayerNames(category) {
+    const names = new Set();
+    Object.values(category?.participants || {}).forEach((participant) => {
+      if (participant?.name) names.add(normalizePlayerName(participant.name));
+    });
+    Object.keys(category?.teams || {}).forEach((teamId) => {
+      entrantPlayerNames(category, teamId).forEach((name) => names.add(name));
+    });
+    if (!names.size) {
+      [...Object.values(category?.matches || {}), ...Object.values(category?.playoffs?.matches || {})]
+        .forEach((match) => [match.t1, match.t2].forEach((entrantId) => {
+          entrantPlayerNames(category, entrantId).forEach((name) => names.add(name));
+        }));
+    }
+    return [...names];
+  }
+
+  function scheduleCourts(tournament) {
+    return Object.entries(tournament?.courts || {}).map(([id, court]) => ({
+      id,
+      name: typeof court === "string" ? court : (court?.name || id)
+    }));
+  }
+
+  function parseScheduleOptionTime(value, label) {
+    if (value === null || value === undefined || value === "") return null;
+    const minutes = Number.isInteger(value) ? value : parseScheduleTime(value);
+    if (minutes === null || minutes < 0 || minutes > 1439) {
+      throw new RangeError(`${label} must be a time between 00:00 and 23:59.`);
+    }
+    return minutes;
+  }
+
+  function normalizeAutoScheduleOptions(tournament, options = {}) {
+    if (!tournament || typeof tournament !== "object") throw new TypeError("A tournament is required.");
+    if (!options || typeof options !== "object" || Array.isArray(options)) throw new TypeError("Scheduling options are required.");
+    const cfg = tournament.scheduling || {};
+    const startMinutes = parseScheduleOptionTime(options.startTime ?? cfg.startTime ?? "09:00", "Start time");
+    const hallEndMinutes = parseScheduleOptionTime(options.hallEndTime ?? cfg.hallEndTime ?? null, "Hall end time");
+    const fromMinutes = parseScheduleOptionTime(options.fromTime ?? null, "Re-plan from time");
+    const matchDurationMinutes = options.matchDurationMinutes ?? cfg.matchDurationMinutes ?? 30;
+    const minRestMinutes = options.minRestMinutes ?? cfg.minRestMinutes ?? 0;
+    const knockoutGapMinutes = options.knockoutGapMinutes ?? cfg.knockoutGapMinutes ?? 0;
+    let knockoutDurationMinutes = options.knockoutDurationMinutes ?? cfg.knockoutDurationMinutes ?? null;
+    if (knockoutDurationMinutes === "" || knockoutDurationMinutes === 0) knockoutDurationMinutes = null;
+    if (!Number.isInteger(matchDurationMinutes) || matchDurationMinutes <= 0) {
+      throw new RangeError("Match duration must be a positive whole number of minutes.");
+    }
+    if (!Number.isInteger(minRestMinutes) || minRestMinutes < 0) {
+      throw new RangeError("Minimum rest must be a non-negative whole number of minutes.");
+    }
+    if (!Number.isInteger(knockoutGapMinutes) || knockoutGapMinutes < 0) {
+      throw new RangeError("Knockout gap must be a non-negative whole number of minutes.");
+    }
+    if (knockoutDurationMinutes !== null
+      && (!Number.isInteger(knockoutDurationMinutes) || knockoutDurationMinutes <= 0)) {
+      throw new RangeError("Knockout duration must be a positive whole number of minutes.");
+    }
+    const rawPlan = options.playoffPlan ?? cfg.playoffPlan ?? {};
+    if (!rawPlan || typeof rawPlan !== "object" || Array.isArray(rawPlan)) {
+      throw new TypeError("Playoff plan must be an object keyed by category id.");
+    }
+    const playoffPlan = {};
+    Object.entries(rawPlan).forEach(([categoryId, entry]) => {
+      if (!entry || typeof entry !== "object" || !entry.format) return;
+      const qualifiers = Array.isArray(entry.qualifiers)
+        ? entry.qualifiers.length : entry.qualifiers;
+      playoffPlan[categoryId] = { format: entry.format, qualifiers };
+    });
+    return {
+      startTime: formatScheduleTime(startMinutes),
+      startMinutes,
+      matchDurationMinutes,
+      minRestMinutes,
+      hallEndTime: hallEndMinutes === null ? null : formatScheduleTime(hallEndMinutes),
+      hallEndMinutes,
+      knockoutGapMinutes,
+      knockoutDurationMinutes,
+      fromTime: fromMinutes === null ? null : formatScheduleTime(fromMinutes),
+      fromMinutes,
+      playoffPlan
+    };
+  }
+
+  function publicAutoScheduleOptions(normalized) {
+    return {
+      startTime: normalized.startTime,
+      matchDurationMinutes: normalized.matchDurationMinutes,
+      minRestMinutes: normalized.minRestMinutes,
+      hallEndTime: normalized.hallEndTime,
+      knockoutGapMinutes: normalized.knockoutGapMinutes,
+      knockoutDurationMinutes: normalized.knockoutDurationMinutes,
+      fromTime: normalized.fromTime,
+      playoffPlan: JSON.parse(JSON.stringify(normalized.playoffPlan))
+    };
+  }
+
+  function stableScheduleStringify(value) {
+    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (Array.isArray(value)) return `[${value.map(stableScheduleStringify).join(",")}]`;
+    const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableScheduleStringify(value[key])}`).join(",")}}`;
+  }
+
+  // Fingerprint of everything a plan depends on, for stale-preview detection.
+  function autoScheduleFingerprintWith(tournament, normalized) {
+    const relevantMatch = (match) => ({
+      id: match.id, groupId: match.groupId ?? null, round: match.round ?? null,
+      leg: match.leg ?? null, title: match.title ?? null, stage: match.stage ?? null,
+      t1: match.t1 ?? null, t2: match.t2 ?? null, status: match.status ?? null,
+      resultType: match.resultType ?? null, games: match.games || [],
+      scoreSubmittedBy: match.scoreSubmittedBy ?? null,
+      scheduleLocked: Boolean(match.scheduleLocked),
+      time: match.time || "", courtId: match.courtId || "", court: match.court || "",
+      match_number: matchNumberOf(match)
+    });
+    const relevant = {
+      options: publicAutoScheduleOptions(normalized),
+      courts: scheduleCourts(tournament),
+      categories: Object.values(tournament.categories || {}).map((category) => ({
+        id: category.id, name: category.name || "", type: category.type || "",
+        format: category.format || "", playoffFormat: category.playoffFormat || "",
+        participants: Object.values(category.participants || {})
+          .map((participant) => ({ id: participant.id, name: participant.name || "" })),
+        teams: Object.values(category.teams || {})
+          .map((team) => ({ id: team.id, name: team.name || "", playerIds: team.playerIds || [] })),
+        matches: Object.values(category.matches || {}).map(relevantMatch),
+        playoffs: category.playoffs && Object.keys(category.playoffs).length ? {
+          format: category.playoffs.format || null,
+          qualifierIds: category.playoffs.qualifierIds || [],
+          matches: Object.values(category.playoffs.matches || {}).map(relevantMatch)
+        } : null
+      }))
+    };
+    const text = stableScheduleStringify(relevant);
+    let fnv = 0x811c9dc5;
+    let djb = 5381;
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
+      fnv = Math.imul(fnv ^ code, 0x01000193) >>> 0;
+      djb = (Math.imul(djb, 33) ^ code) >>> 0;
+    }
+    return `as1-${fnv.toString(16).padStart(8, "0")}${djb.toString(16).padStart(8, "0")}`;
+  }
+
+  function autoScheduleFingerprint(tournament, options = {}) {
+    return autoScheduleFingerprintWith(tournament, normalizeAutoScheduleOptions(tournament, options));
+  }
+
+  function planAutoSchedule(tournament, options = {}) {
+    const normalized = normalizeAutoScheduleOptions(tournament, options);
+    const courts = scheduleCourts(tournament);
+    if (!courts.length) throw new RangeError("At least one court is required to auto-schedule.");
+    const courtNameById = new Map(courts.map((court) => [court.id, court.name]));
+    const durationFor = (stage) => (stage === "playoff"
+      ? (normalized.knockoutDurationMinutes || normalized.matchDurationMinutes)
+      : normalized.matchDurationMinutes);
+    const categories = Object.values(tournament.categories || {});
+
+    // Player names appearing in more than one category (identity is by name).
+    const displayName = new Map();
+    const categoriesByName = new Map();
+    categories.forEach((category, categoryIndex) => {
+      Object.values(category.participants || {}).forEach((participant) => {
+        if (participant?.name && !displayName.has(normalizePlayerName(participant.name))) {
+          displayName.set(normalizePlayerName(participant.name), String(participant.name).trim());
+        }
+      });
+      categoryPlayerNames(category).forEach((name) => {
+        if (!categoriesByName.has(name)) categoriesByName.set(name, new Set());
+        categoriesByName.get(name).add(categoryIndex);
+      });
+    });
+    const sharedNames = [...categoriesByName.entries()]
+      .filter(([, indexes]) => indexes.size > 1)
+      .map(([name]) => displayName.get(name) || name)
+      .sort((a, b) => a.localeCompare(b));
+
+    const entries = [];
+    categories.forEach((category, categoryIndex) => {
+      const pool = categoryPlayerNames(category);
+      const groupMatches = Object.values(category.matches || {});
+      const existingPlayoffs = Object.values(category.playoffs?.matches || {});
+      const planEntry = normalized.playoffPlan[category.id];
+      let reservationMatches = [];
+      if (!existingPlayoffs.length && planEntry && planEntry.format !== "none") {
+        const placeholders = Array.from(
+          { length: planEntry.qualifiers },
+          (_, index) => `__qualifier_${index + 1}`
+        );
+        reservationMatches = Object.values(
+          generatePlayoffBracket(placeholders, planEntry.format).matches
+        );
+      }
+      const rawPlayoffById = new Map(
+        [...existingPlayoffs, ...reservationMatches].map((match) => [match.id, match])
+      );
+      const groupKeys = [];
+      const keptPlayoffKeyById = new Map();
+      const categoryEntries = [];
+
+      const addEntry = (match, stage, reservation, index) => {
+        if (!match || match.status === "cancelled") return null;
+        if (match.t1 === null || match.t1 === undefined
+          || match.t2 === null || match.t2 === undefined) return null; // bye
+        const key = `${category.id}:${stage}:${match.id}`;
+        let players = [];
+        let entryPool = null;
+        if (reservation) {
+          entryPool = pool;
+        } else {
+          const unresolved = [match.t1, match.t2]
+            .some((side) => side && typeof side === "object");
+          players = [...new Set([match.t1, match.t2]
+            .flatMap((side) => entrantPlayerNames(category, side)))];
+          if (unresolved) entryPool = pool;
+        }
+        let fixed = null;
+        if (!reservation) {
+          const mustKeep = match.status === "completed" || match.status === "in-progress"
+            || matchHasScore(match) || match.scheduleLocked === true;
+          const range = mustKeep && match.courtId ? parseScheduleRange(match.time) : null;
+          if (range) {
+            let end = range.end !== null && range.end > range.start
+              ? range.end : range.start + durationFor(stage);
+            // A live match keeps its court at least until the re-plan point.
+            if (match.status === "in-progress" && normalized.fromMinutes !== null) {
+              end = Math.max(end, normalized.fromMinutes);
+            }
+            fixed = { start: range.start, end, court: match.courtId };
+          }
+        }
+        const entry = {
+          key, category, categoryIndex, match, stage, reservation, index,
+          players, pool: entryPool, fixed, deps: [], gapAfterDeps: 0,
+          duration: durationFor(stage)
+        };
+        categoryEntries.push(entry);
+        if (stage === "group") groupKeys.push(key);
+        else keptPlayoffKeyById.set(match.id, key);
+        return entry;
+      };
+
+      groupMatches.forEach((match, index) => addEntry(match, "group", false, index));
+      existingPlayoffs.forEach((match, index) => addEntry(match, "playoff", false, index));
+      reservationMatches.forEach((match, index) => addEntry(match, "playoff", true, index));
+
+      // Dependencies: knockout matches wait for their source matches; the
+      // first knockout round waits for every group match of the category
+      // plus the knockout gap. A skipped bye source resolves back to the
+      // group matches its winner comes from.
+      const groupKeySet = new Set(groupKeys);
+      const resolveSourceDeps = (sourceId, visited) => {
+        if (keptPlayoffKeyById.has(sourceId)) return [keptPlayoffKeyById.get(sourceId)];
+        const raw = rawPlayoffById.get(sourceId);
+        if (!raw || visited.has(sourceId)) return [];
+        visited.add(sourceId);
+        const sources = [raw.t1, raw.t2]
+          .filter((side) => side && typeof side === "object" && side.sourceMatchId);
+        if (!sources.length) return groupKeys.slice();
+        return sources.flatMap((side) => resolveSourceDeps(side.sourceMatchId, visited));
+      };
+      categoryEntries.forEach((entry) => {
+        if (entry.stage !== "playoff") return;
+        const sources = [entry.match.t1, entry.match.t2]
+          .filter((side) => side && typeof side === "object" && side.sourceMatchId);
+        if (!sources.length) {
+          entry.deps = groupKeys.slice();
+          entry.gapAfterDeps = normalized.knockoutGapMinutes;
+        } else {
+          entry.deps = [...new Set(sources
+            .flatMap((side) => resolveSourceDeps(side.sourceMatchId, new Set())))]
+            .filter((dep) => dep !== entry.key);
+          const hasSourceDep = entry.deps.some((dep) => !groupKeySet.has(dep));
+          entry.gapAfterDeps = hasSourceDep ? 0 : normalized.knockoutGapMinutes;
+        }
+      });
+      entries.push(...categoryEntries);
+    });
+
+    entries.sort((a, b) => a.categoryIndex - b.categoryIndex
+      || (a.stage === "group" ? 0 : 1) - (b.stage === "group" ? 0 : 1)
+      || (a.match.round || 1) - (b.match.round || 1)
+      || (a.match.leg || 1) - (b.match.leg || 1)
+      || (matchNumberOf(a.match) || Number.MAX_SAFE_INTEGER)
+        - (matchNumberOf(b.match) || Number.MAX_SAFE_INTEGER)
+      || a.index - b.index);
+    entries.forEach((entry, order) => { entry.order = order; });
+
+    const plannerStart = Math.max(normalized.startMinutes, normalized.fromMinutes ?? 0);
+    const result = planSchedule(entries.map((entry) => ({
+      key: entry.key,
+      order: entry.order,
+      players: entry.players,
+      ...(entry.pool ? { pool: entry.pool } : {}),
+      category: entry.category.id,
+      deps: entry.deps,
+      gapAfterDeps: entry.gapAfterDeps,
+      duration: entry.duration,
+      ...(entry.fixed ? { fixed: entry.fixed } : {})
+    })), {
+      courts: courts.map((court) => court.id),
+      start: plannerStart,
+      duration: normalized.matchDurationMinutes,
+      rest: normalized.minRestMinutes
+    });
+
+    if (result.finish > 1439) {
+      throw new RangeError("Auto-schedule would finish after 23:59; add courts or start earlier.");
+    }
+
+    const courtOrder = new Map(courts.map((court, index) => [court.id, index]));
+    const assignments = entries
+      .filter((entry) => result.slots[entry.key])
+      .map((entry) => {
+        const slot = result.slots[entry.key];
+        const courtName = courtNameById.get(slot.court) || entry.match.court || slot.court;
+        const number = matchNumberOf(entry.match);
+        const labelParts = [entry.category.name || entry.category.id];
+        if (number) labelParts.push(matchLabel(number));
+        if (entry.stage === "playoff" && entry.match.title) labelParts.push(entry.match.title);
+        if (!number && entry.stage === "group") labelParts.push(entry.match.title || entry.match.id);
+        return {
+          key: entry.key,
+          categoryId: entry.category.id,
+          matchId: entry.match.id,
+          stage: entry.stage,
+          reservation: entry.reservation,
+          fixed: Boolean(entry.fixed),
+          start: slot.start,
+          end: slot.end,
+          time: formatScheduleTime(slot.start),
+          courtId: slot.court,
+          courtName,
+          label: labelParts.join(" ")
+        };
+      })
+      .sort((a, b) => a.start - b.start
+        || (courtOrder.get(a.courtId) ?? 999) - (courtOrder.get(b.courtId) ?? 999)
+        || a.key.localeCompare(b.key));
+
+    const reservations = {};
+    assignments.filter((assignment) => assignment.reservation).forEach((assignment) => {
+      const planEntry = normalized.playoffPlan[assignment.categoryId];
+      if (!reservations[assignment.categoryId]) {
+        reservations[assignment.categoryId] = {
+          format: planEntry.format,
+          qualifiers: planEntry.qualifiers,
+          slots: {}
+        };
+      }
+      reservations[assignment.categoryId].slots[assignment.matchId] = {
+        time: assignment.time,
+        courtId: assignment.courtId,
+        court: assignment.courtName
+      };
+    });
+    // Keep a reservation record even if every slot was unscheduled.
+    categories.forEach((category) => {
+      const planEntry = normalized.playoffPlan[category.id];
+      const hasPlayoffs = Object.keys(category.playoffs?.matches || {}).length > 0;
+      if (planEntry && planEntry.format !== "none" && !hasPlayoffs && !reservations[category.id]) {
+        reservations[category.id] = {
+          format: planEntry.format, qualifiers: planEntry.qualifiers, slots: {}
+        };
+      }
+    });
+
+    return {
+      slots: result.slots,
+      assignments,
+      reservations,
+      unscheduled: result.unscheduled,
+      finish: result.finish,
+      finishTime: formatScheduleTime(result.finish),
+      hallOverrun: normalized.hallEndMinutes !== null && result.finish > normalized.hallEndMinutes,
+      sharedNames,
+      fingerprint: autoScheduleFingerprintWith(tournament, normalized),
+      options: publicAutoScheduleOptions(normalized)
+    };
+  }
+
+  // Apply a previewed plan. Only time/court fields and tournament.scheduling
+  // change; scores, numbers and pairings are never touched. Returns the
+  // number of matches whose time/court changed.
+  function applyAutoSchedule(tournament, plan, options) {
+    if (!plan || typeof plan !== "object" || !Array.isArray(plan.assignments)
+      || typeof plan.fingerprint !== "string") {
+      throw new TypeError("An auto-schedule plan is required.");
+    }
+    const normalized = normalizeAutoScheduleOptions(tournament, options || plan.options || {});
+    if (autoScheduleFingerprintWith(tournament, normalized) !== plan.fingerprint) {
+      throw new Error("Auto-schedule preview is stale; generate a new preview before applying.");
+    }
+    let changed = 0;
+    plan.assignments.forEach((assignment) => {
+      if (assignment.reservation || assignment.fixed) return;
+      const category = (tournament.categories || {})[assignment.categoryId]
+        || Object.values(tournament.categories || {})
+          .find((candidate) => candidate.id === assignment.categoryId);
+      const match = assignment.stage === "playoff"
+        ? category?.playoffs?.matches?.[assignment.matchId]
+        : category?.matches?.[assignment.matchId];
+      if (!match) return;
+      if (match.time !== assignment.time || match.courtId !== assignment.courtId
+        || match.court !== assignment.courtName) {
+        match.time = assignment.time;
+        match.courtId = assignment.courtId;
+        match.court = assignment.courtName;
+        changed += 1;
+      }
+    });
+    tournament.scheduling = {
+      ...(tournament.scheduling || {}),
+      matchDurationMinutes: normalized.matchDurationMinutes,
+      minRestMinutes: normalized.minRestMinutes,
+      warningsEnabled: true,
+      startTime: normalized.startTime,
+      knockoutGapMinutes: normalized.knockoutGapMinutes,
+      playoffPlan: JSON.parse(JSON.stringify(normalized.playoffPlan)),
+      reservations: JSON.parse(JSON.stringify(plan.reservations || {}))
+    };
+    // Optional settings are absent rather than null when unset/cleared.
+    if (normalized.hallEndTime) tournament.scheduling.hallEndTime = normalized.hallEndTime;
+    else delete tournament.scheduling.hallEndTime;
+    if (normalized.knockoutDurationMinutes) {
+      tournament.scheduling.knockoutDurationMinutes = normalized.knockoutDurationMinutes;
+    } else delete tournament.scheduling.knockoutDurationMinutes;
+    if (normalized.fromTime) tournament.scheduling.fromTime = normalized.fromTime;
+    else delete tournament.scheduling.fromTime;
+    return changed;
+  }
+
+  // Fill a newly created playoff bracket from stored reservations. Only
+  // empty time/court fields are filled.
+  function fillPlayoffReservations(tournament, category) {
+    const reservation = tournament?.scheduling?.reservations?.[category?.id];
+    if (!reservation) return { filled: 0, warning: null };
+    const playoffs = category.playoffs || {};
+    const matches = playoffs.matches || {};
+    if (!Object.keys(matches).length) {
+      return { filled: 0, warning: "No playoff bracket exists yet for the reserved knockout slots." };
+    }
+    const qualifierCount = (playoffs.qualifierIds || []).length;
+    if (reservation.format !== playoffs.format || reservation.qualifiers !== qualifierCount) {
+      return {
+        filled: 0,
+        warning: `Reserved knockout slots (${reservation.format}, ${reservation.qualifiers} qualifiers) `
+          + `do not match the playoff bracket (${playoffs.format || "none"}, ${qualifierCount} qualifiers).`
+      };
+    }
+    let filled = 0;
+    const missing = [];
+    Object.entries(reservation.slots || {}).forEach(([matchId, slot]) => {
+      const match = matches[matchId];
+      if (!match) { missing.push(matchId); return; }
+      let touched = false;
+      if (!match.time && slot.time) { match.time = slot.time; touched = true; }
+      if (!match.courtId && slot.courtId) { match.courtId = slot.courtId; touched = true; }
+      if (!match.court && slot.court) { match.court = slot.court; touched = true; }
+      if (touched) filled += 1;
+    });
+    return {
+      filled,
+      warning: missing.length
+        ? `Reserved knockout slots do not exist in the bracket: ${missing.join(", ")}.`
+        : null
+    };
+  }
+
   function findCourtConflicts(store) {
     if (!store || !isRecord(store.tournaments)) return [];
     const conflicts = [];
     Object.values(store.tournaments).forEach((tournament) => {
-      const matches = [];
+      const cfg = tournament.scheduling || {};
+      const duration = Number(cfg.matchDurationMinutes) > 0 ? Number(cfg.matchDurationMinutes) : 30;
+      const knockoutDuration = Number(cfg.knockoutDurationMinutes) > 0
+        ? Number(cfg.knockoutDurationMinutes) : duration;
+      const entries = [];
       Object.values(tournament.categories || {}).forEach((category) => {
-        matches.push(...[
-          ...Object.values(category.matches || {}),
-          ...Object.values(category.playoffs?.matches || {})
-        ].map((match) => ({ match, categoryId: category.id })));
+        Object.values(category.matches || {}).forEach((match) =>
+          entries.push({ match, categoryId: category.id, stage: "group" }));
+        Object.values(category.playoffs?.matches || {}).forEach((match) =>
+          entries.push({ match, categoryId: category.id, stage: "playoff" }));
       });
-      matches.forEach((entry, index) => {
+      const rangeOf = (entry) => {
+        const range = parseScheduleRange(entry.match.time);
+        if (!range) return null;
+        const fallback = entry.stage === "playoff" ? knockoutDuration : duration;
+        return {
+          start: range.start,
+          end: range.end !== null && range.end > range.start ? range.end : range.start + fallback
+        };
+      };
+      entries.forEach((entry, index) => {
         const match = entry.match;
-        const courtId = match.courtId;
-        if (!courtId || !match.time) return;
-        const firstRange = parseTimeRange(match.time);
+        if (!match.courtId || !match.time || match.status === "cancelled") return;
+        const firstRange = rangeOf(entry);
         if (!firstRange) return;
-        matches.slice(index + 1).forEach((otherEntry) => {
+        entries.slice(index + 1).forEach((otherEntry) => {
           const other = otherEntry.match;
-          if (other.courtId !== courtId || !other.time) return;
-          const secondRange = parseTimeRange(other.time);
+          if (other.courtId !== match.courtId || !other.time || other.status === "cancelled") return;
+          const secondRange = rangeOf(otherEntry);
           if (!secondRange) return;
-          if (firstRange.start <= secondRange.end && secondRange.start <= firstRange.end) {
-            const court = tournament.courts?.[courtId];
+          // End-exclusive: a match starting exactly when another ends is fine.
+          if (firstRange.start < secondRange.end && secondRange.start < firstRange.end) {
+            const court = tournament.courts?.[match.courtId];
             conflicts.push({
-              courtId,
+              courtId: match.courtId,
               courtName: court?.name || match.court || "Court",
               tournamentId: tournament.id,
               categoryIds: [entry.categoryId, otherEntry.categoryId],
@@ -2368,25 +3005,74 @@ const TournamentModel = (() => {
   function createReferee(input={}){const name=String(input.name||"").trim();if(!name)throw new TypeError("Referee name required.");return{id:input.id||createId("referee"),name,playerId:input.playerId||null};}
   function validateRefereeAssignment(tournament,match,assignment){const refs=tournament.referees||{};const ids=[assignment.main,...(assignment.assistants||[])].filter(Boolean);if((assignment.assistants||[]).length>2)return "At most two assistant referees.";if(new Set(ids).size!==ids.length)return "Same person cannot hold multiple referee roles in one match.";for(const id of ids)if(!refs[id])return "Referee does not belong to this tournament.";return null;}
   function autoAssignReferees(tournament,category){const refs=Object.values(tournament.referees||{});const plan=[];let last=null;const matches=Object.values(category.matches||{});for(const m of matches){if(m.referees?.main)continue;const playing=new Set([m.t1,m.t2]);const eligible=refs.filter(r=>!playing.has(r.playerId)&&!(m.time&&matches.some(o=>o!==m&&o.time===m.time&&(o.referees?.main===r.id||o.t1===r.playerId||o.t2===r.playerId))));const pick=eligible.find(r=>r.id!==last)||eligible[0];if(pick){plan.push({matchId:m.id,refereeId:pick.id});last=pick.id;}}return plan;}
+  // Advisory warnings across ALL categories and playoffs of the tournament.
+  // Player identity is by name, so a player entered in two categories is
+  // still protected. The category argument is accepted for compatibility
+  // (and used when it is not part of tournament.categories yet).
   function schedulingWarnings(tournament, category) {
-    const cfg = tournament.scheduling || {}; if (cfg.warningsEnabled === false) return [];
-    const dur = Number(cfg.matchDurationMinutes) || 30, rest = Number(cfg.minRestMinutes) || 0;
-    const matches = Object.values(category.matches || {}).filter(m => m.time);
+    const cfg = tournament?.scheduling || {};
+    if (cfg.warningsEnabled === false) return [];
+    const duration = Number(cfg.matchDurationMinutes) > 0 ? Number(cfg.matchDurationMinutes) : 30;
+    const knockoutDuration = Number(cfg.knockoutDurationMinutes) > 0
+      ? Number(cfg.knockoutDurationMinutes) : duration;
+    const rest = Number(cfg.minRestMinutes) > 0 ? Number(cfg.minRestMinutes) : 0;
+    const categories = Object.values(tournament?.categories || {});
+    if (category && !categories.includes(category)
+      && !categories.some((candidate) => candidate.id && candidate.id === category.id)) {
+      categories.push(category);
+    }
+    const entries = [];
+    categories.forEach((cat) => {
+      const collect = (matches, stage) => Object.values(matches || {}).forEach((match) => {
+        if (!match.time || match.status === "cancelled") return;
+        const range = parseScheduleRange(match.time);
+        if (!range) return;
+        const fallback = stage === "playoff" ? knockoutDuration : duration;
+        entries.push({
+          match, category: cat, stage,
+          start: range.start,
+          end: range.end !== null && range.end > range.start ? range.end : range.start + fallback,
+          players: [...new Set([match.t1, match.t2]
+            .flatMap((side) => entrantPlayerNames(cat, side)))],
+          courtKey: match.courtId || (match.court ? `name:${normalizePlayerName(match.court)}` : null)
+        });
+      });
+      collect(cat.matches, "group");
+      collect(cat.playoffs?.matches, "playoff");
+    });
     const warnings = [];
-    const mins = (t) => { const m = String(t).match(/(\d{1,2}):(\d{2})/); return m ? (+m[1])*60+(+m[2]) : null; };
-    const playersOf = (m) => [m.t1, m.t2].flatMap(id => category.teams?.[id]?.playerIds || [id]);
-    for (let i=0;i<matches.length;i++) for (let j=i+1;j<matches.length;j++) {
-      const a=matches[i], b=matches[j], ta=mins(a.time), tb=mins(b.time);
-      if (ta===null||tb===null) continue;
-      const overlap = ta < tb+dur && tb < ta+dur;
-      if (overlap && a.courtId && a.courtId===b.courtId) warnings.push({type:"court",matchIds:[a.id,b.id],message:`Court conflict: matches at ${a.time} and ${b.time} overlap on same court (advisory only).`});
-      const shared = playersOf(a).filter(x=>playersOf(b).includes(x));
-      if (shared.length && overlap) warnings.push({type:"player",matchIds:[a.id,b.id],message:`Player/team overlap at ${a.time}/${b.time} (advisory only).`});
-      else if (shared.length && rest>0) { const gap = Math.abs(tb-ta)-dur; if (gap>=0 && gap<rest) warnings.push({type:"rest",matchIds:[a.id,b.id],message:`Rest period ${gap} min below minimum ${rest} min (advisory only).`}); }
+    for (let i = 0; i < entries.length; i += 1) {
+      for (let j = i + 1; j < entries.length; j += 1) {
+        const a = entries[i], b = entries[j];
+        const overlap = a.start < b.end && b.start < a.end; // end-exclusive
+        const base = {
+          matchIds: [a.match.id, b.match.id],
+          categoryIds: [a.category.id, b.category.id]
+        };
+        if (overlap && a.courtKey && a.courtKey === b.courtKey) {
+          warnings.push({ ...base, type: "court", message: `Court conflict: matches at ${a.match.time} and ${b.match.time} overlap on same court (advisory only).` });
+        }
+        const shared = a.players.filter((name) => b.players.includes(name));
+        if (shared.length && overlap) {
+          warnings.push({ ...base, type: "player", sharedNames: shared, message: `Player/team overlap at ${a.match.time}/${b.match.time} (advisory only).` });
+        } else if (shared.length && rest > 0) {
+          const gap = a.start >= b.end ? a.start - b.end : b.start - a.end;
+          if (gap >= 0 && gap < rest) {
+            warnings.push({ ...base, type: "rest", sharedNames: shared, message: `Rest period ${gap} min below minimum ${rest} min (advisory only).` });
+          }
+        }
+      }
     }
     return warnings;
   }
   return {
+    planSchedule,
+    parseScheduleTime,
+    formatScheduleTime,
+    planAutoSchedule,
+    applyAutoSchedule,
+    autoScheduleFingerprint,
+    fillPlayoffReservations,
     schedulingWarnings,
     createReferee,validateRefereeAssignment,autoAssignReferees,
     parsePlayerCsv,
