@@ -286,7 +286,7 @@ function saveV2State() {
 
 function guardApplicationActions(event) {
   if (event.type === "click" && event.target.closest("a[download]")) return;
-  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button")) return;
+  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
       && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #scorer-sign-out, #export-backup")) return;
   if (event.type === "click" && applicationReady && !savingInProgress && localRecoveryMode
@@ -301,15 +301,20 @@ function guardApplicationActions(event) {
 document.addEventListener("click", guardApplicationActions, true);
 document.addEventListener("submit", guardApplicationActions, true);
 
+const navGroupTabs = { setup: "tournaments", play: "fixtures", public: "dashboard", settings: "settings" };
 function switchV2Tab(tabId) {
-  document.querySelectorAll(".tab-content").forEach((element) => {
-    element.classList.remove("active");
-  });
-  document.querySelectorAll(".v2-nav button").forEach((button) => {
-    button.classList.remove("active");
-  });
+  document.querySelectorAll(".tab-content").forEach((element) => element.classList.remove("active"));
+  document.querySelectorAll(".v2-nav button").forEach((button) => button.classList.remove("active"));
   document.getElementById(tabId).classList.add("active");
-  document.querySelector(`[data-tab="${tabId}"]`).classList.add("active");
+  const tabButton = document.querySelector(`[data-tab="${tabId}"]`);
+  tabButton.classList.add("active");
+  const group = tabButton.closest("[data-group]")?.dataset.group;
+  if (group) navGroupTabs[group] = tabId;
+  document.querySelectorAll(".nav-groups button").forEach((button) => {
+    const isActive = button.dataset.go === group;
+    button.classList.toggle("active", isActive);
+    if (isActive) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+  });
 }
 
 function renderTournaments() {
@@ -525,6 +530,11 @@ document.querySelectorAll(".v2-nav button").forEach((button) => {
   button.addEventListener("click", () => {
     switchV2Tab(button.dataset.tab);
     if (button.dataset.tab === "dashboard") renderDashboard();
+  });
+});
+document.querySelectorAll(".nav-groups button").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelector("[data-tab=\"" + navGroupTabs[button.dataset.go] + "\"]").click();
   });
 });
 
