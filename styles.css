@@ -235,3 +235,9 @@ button, input, select, textarea, a { scroll-margin-bottom: 96px; }
 .auto-schedule-assignments li { display: flex; flex-wrap: wrap; gap: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 7px 9px; background: var(--sunken); overflow-wrap: anywhere; }
 .auto-schedule-warning { border-left: 5px solid var(--shuttle); background: var(--win-bg); color: var(--win-ink); font-weight: 700; padding: 9px 11px; margin: 8px 0; border-radius: var(--r-sm); }
 .pinned-badge { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: var(--shuttle); color: var(--win-ink); font-size: .72rem; font-weight: 800; white-space: nowrap; }
+
+.match-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}
+.match-controls label{flex:1 1 104px;font-size:.85rem}
+.match-controls select{width:100%;min-height:44px}
+.public-search{position:sticky;top:0;z-index:5;background:var(--card,#fff);padding:10px;border-radius:14px;box-shadow:0 1px 6px rgba(0,0,0,.12);margin-bottom:12px}
+.public-search input[type=search]{width:100%;min-height:44px;font-size:16px}

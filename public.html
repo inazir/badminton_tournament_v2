@@ -1,19 +1,59 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#073b30">
-<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=court1"></head><body class="public-page">
+<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search1"></head><body class="public-page">
 <main style="max-width:900px;margin:auto;padding:16px"><h1 id="title">Public tournament</h1>
-<p id="updated" class="context-text"></p><div id="content">Loading…</div></main>
+<p id="updated" class="context-text"></p>
+<section class="public-search" aria-label="Search matches">
+<label>Search matches <input id="public-search" type="search" placeholder="Search match, team, player or court..."></label>
+<div id="public-controls" class="match-controls"></div>
+<p id="public-count" class="context-text" aria-live="polite"></p>
+</section>
+<div id="public-results"></div>
+<div id="content">Loading…</div></main>
 <script src="supabase-config.js"></script>
+<script src="v2-model.js?v=search1"></script>
 <script>
-const id=new URLSearchParams(location.search).get("t");
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let lastHtml="";
+const params=new URLSearchParams(location.search);
+const id=params.get("t");
+const esc=s=>String(s??"").replace(/[&<>\"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const MS=TournamentModel.matchSearch;
+let state=MS.parseUrl(params), entries=[], lastHtml="";
+const FILTERS=[["category","Category"],["status","Status"],["court","Court"],["group","Group"],["stage","Stage"],["team","Team"],["player","Player"]];
+const SORTS=[["time-asc","Time ↑"],["time-desc","Time ↓"],["number-asc","Match no. ↑"],["number-desc","Match no. ↓"],["alpha","Alphabetical"],["court-asc","Court ↑"],["court-desc","Court ↓"]];
 function match(m){
- const code=m.match_code||(m.match_number?`M${m.match_number}`:"");
+ const code=m.match_code||(m.number?`M${m.number}`:"");
  const side=k=>`<div class="pm-side"><span>${esc(m[k]||"TBD")}</span><span class="pm-score">${(m.games||[]).map(g=>`<b>${esc(g[k])}</b>`).join("")}</span></div>`;
- const info=[m.group,m.stageLabel||m.stage,m.time&&`proposed ${m.time}`,m.court].filter(Boolean).join(" · ");
- return `<li class="pm${m.status==="in-progress"?" live":""}"><div class="pm-top"><span><strong class="match-code">${esc(code)}</strong> ${esc(info)}</span><span class="pm-status">${esc(String(m.status||"").replace(/-/g," "))} ${esc(m.resultType&&m.resultType!=="normal"?m.resultType:"")}</span></div>${side("first")}${side("second")}</li>`;
+ const info=[m.category,m.group,m.stage,m.time&&`proposed ${m.time}`,m.court].filter(Boolean).join(" · ");
+ return `<li class="pm${MS.statusGroup(m)==="live"?" live":""}"><div class="pm-top"><span><strong class="match-code">${esc(code)}</strong> ${esc(info)}</span><span class="pm-status">${esc(MS.statusGroup(m))} ${esc(m.resultType&&m.resultType!=="normal"?m.resultType:"")}</span></div>${side("first")}${side("second")}</li>`;
 }
+function syncUrl(){
+ const p=MS.toUrl(state); if(id)p.set("t",id);
+ history.replaceState(null,"",`${location.pathname}?${p}`);
+}
+function renderControls(){
+ const cat=state.filters.category?.[0];
+ const opts=MS.options(cat?entries.filter(e=>e.category===cat):entries);
+ document.getElementById("public-controls").innerHTML=FILTERS.map(([k,l])=>
+  `<label>${l}<select data-f="${k}"><option value="">All</option>${opts[k].map(v=>
+   `<option value="${esc(v)}" ${state.filters[k]?.[0]===v?"selected":""}>${esc(v)}</option>`).join("")}</select></label>`).join("")
+  +`<label>Sort<select data-sort>${SORTS.map(([v,l])=>`<option value="${v}" ${state.sort===v?"selected":""}>${l}</option>`).join("")}</select></label>
+    <button type="button" class="small-btn" id="public-clear">Clear all</button>`;
+ document.querySelectorAll("[data-f]").forEach(sel=>sel.onchange=()=>{
+   state.filters[sel.dataset.f]=sel.value?[sel.value]:[]; render();});
+ document.querySelector("[data-sort]").onchange=e=>{state.sort=e.target.value;render();};
+ document.getElementById("public-clear").onclick=()=>{
+   state={q:"",sort:"time-asc",filters:{}};document.getElementById("public-search").value="";render();};
+}
+function render(){
+ renderControls(); syncUrl();
+ const results=MS.apply(entries,state);
+ document.getElementById("public-count").textContent=`${results.length} of ${entries.length} matches`;
+ document.getElementById("public-results").innerHTML=results.length
+  ?`<ul class="match-list">${results.map(match).join("")}</ul>`
+  :`<p class="empty-state">No matches found. <button type="button" class="small-btn" onclick="document.getElementById('public-clear').click()">Clear filters</button></p>`;
+}
+document.getElementById("public-search").value=state.q;
+document.getElementById("public-search").addEventListener("input",e=>{state.q=e.target.value;render();});
 async function load(){
  if(!id){document.getElementById("content").textContent="No tournament specified.";return;}
  try{
@@ -23,17 +63,19 @@ async function load(){
   if(!r.ok)throw new Error(r.status);
   const rows=await r.json();
   if(!rows.length){document.getElementById("content").textContent="This tournament is not published or is unavailable.";return;}
- const d=rows[0].data;
+  const d=rows[0].data;
   document.getElementById("title").textContent=d.name||"Tournament";
   document.getElementById("updated").textContent="Last updated "+new Date(rows[0].updated_at).toLocaleString()+" · Proposed times are informational only.";
+  entries=(d.categories||[]).flatMap(c=>(c.matches||[]).map(m=>({...m,category:c.name,
+    number:m.match_number??(m.match_code?Number(String(m.match_code).replace(/\D/g,""))||null:null),
+    stage:m.stageLabel||m.stage||""})));
+  render();
   const html=(d.categories||[]).map(c=>`
    <section class="card"><h2>${esc(c.name)}</h2>
    ${c.champion?`<p class="champion-banner">Champion: ${esc(c.champion)}</p>`:""}
    ${(c.groups||[]).map(g=>`<h3>${esc(g.name)} standings</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Entrant</th><th>P</th><th>W</th><th>D</th><th>L</th><th>MP</th><th>PF</th><th>PA</th><th>PD</th></tr></thead>
    <tbody>${(g.standings||[]).map(s=>`<tr><td>${esc(s.rank)}</td><td>${esc(s.name)}</td><td>${esc(s.played)}</td><td>${esc(s.wins)}</td><td>${esc(s.draws)}</td><td>${esc(s.losses)}</td><td>${esc(s.matchPoints)}</td><td>${esc(s.pointsFor)}</td><td>${esc(s.pointsAgainst)}</td><td>${esc(s.pointDifference)}</td></tr>`).join("")}</tbody></table></div>`).join("")}
-   <h3>Fixtures</h3><ul class="match-list">${(c.matches||[]).map(match).join("")}</ul>
    </section>`).join("");
-  // Redraw only on real changes, so scroll positions survive the 15s poll.
   if(html!==lastHtml){
    const box=document.getElementById("content");
    const left=[...box.querySelectorAll(".table-wrap")].map(e=>e.scrollLeft);
