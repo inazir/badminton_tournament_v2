@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#073b30">
-<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search3"></head><body class="public-page">
+<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search4"></head><body class="public-page">
 <main style="max-width:900px;margin:auto;padding:16px"><h1 id="title">Public tournament</h1>
 <p id="updated" class="context-text"></p>
 <section class="public-search" aria-label="Search matches">
@@ -11,7 +11,7 @@
 <div id="public-results"></div>
 <div id="content">Loading…</div></main>
 <script src="supabase-config.js"></script>
-<script src="v2-model.js?v=search3"></script>
+<script src="v2-model.js?v=search4"></script>
 <script>
 const params=new URLSearchParams(location.search);
 const id=params.get("t");
@@ -24,7 +24,7 @@ function match(m){
  const code=m.match_code||(m.number?`M${m.number}`:"");
  const side=k=>`<div class="pm-side"><span>${esc(m[k]||"TBD")}</span><span class="pm-score">${(m.games||[]).map(g=>`<b>${esc(g[k])}</b>`).join("")}</span></div>`;
  const info=[m.category,m.group,m.stage,m.time&&`proposed ${m.time}`,m.court].filter(Boolean).join(" · ");
- return `<li class="pm${MS.statusGroup(m)==="live"?" live":""}"><div class="pm-top"><span><strong class="match-code">${esc(code)}</strong> ${esc(info)}</span><span class="pm-status">${esc(MS.statusGroup(m))} ${esc(m.resultType&&m.resultType!=="normal"?m.resultType:"")}</span></div>${side("first")}${side("second")}</li>`;
+ return `<li class="pm${MS.statusGroup(m)==="live"?" live":""}" id="match-${esc(code)}" tabindex="-1"><div class="pm-top"><span><strong class="match-code">${esc(code)}</strong> ${esc(info)}</span><span class="pm-status">${esc(MS.statusGroup(m))} ${esc(m.resultType&&m.resultType!=="normal"?m.resultType:"")}</span></div>${side("first")}${side("second")}</li>`;
 }
 function syncUrl(){
  const p=MS.toUrl(state); if(id)p.set("t",id);
@@ -84,5 +84,6 @@ async function load(){
   }
  }catch(e){/* keep existing content on transient error */}
 }
+document.getElementById("public-results").addEventListener("click",e=>{const li=e.target.closest(".pm");if(!li)return;li.classList.add("highlight");li.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>li.classList.remove("highlight"),1600);});
 load(); setInterval(load,15000);
 </script></body></html>
