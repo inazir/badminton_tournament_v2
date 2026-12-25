@@ -287,7 +287,7 @@ function saveV2State() {
 function guardApplicationActions(event) {
   if (event.type === "click" && event.target.closest("#home-link")) return;
   if (event.type === "click" && event.target.closest("a[download]")) return;
-  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button, #global-search-open, #global-search-close")) return;
+  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button, #global-search-open, #global-search-close, [data-search-submit]")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
       && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #scorer-sign-out, #export-backup")) return;
   if (event.type === "click" && applicationReady && !savingInProgress && localRecoveryMode
@@ -4014,6 +4014,23 @@ document.getElementById("global-search-close")?.addEventListener("click", () => 
 document.getElementById("global-match-search")?.addEventListener("input", renderGlobalSearch);
 document.getElementById("global-search")?.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGlobalSearch(); });
 window.addEventListener?.("popstate", () => { globalSearchPushed = false; closeGlobalSearch(true); });
+// Search button / Enter: instant filtering already applied; just close keyboard + show results.
+function submitMatchSearch(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.blur();
+  const targets = { "global-match-search": "global-match-results",
+    "organizer-match-search": "organizer-match-search-results",
+    "scorer-match-search": "scorer-search-status" };
+  document.getElementById(targets[inputId])?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+document.querySelectorAll?.("[data-search-submit]").forEach((btn) =>
+  btn.addEventListener("click", () => submitMatchSearch(btn.dataset.searchSubmit)));
+["global-match-search", "organizer-match-search", "scorer-match-search"].forEach((id) =>
+  document.getElementById(id)?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitMatchSearch(id); }
+  }));
 
 
 function renderScorerWorkspace(data) {

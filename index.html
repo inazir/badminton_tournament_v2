@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#073b30">
   <title>Badminton Tournament Manager</title>
-  <link rel="stylesheet" href="styles.css?v=search4">
+  <link rel="stylesheet" href="styles.css?v=search5">
 </head>
 <body>
   <header class="v2-header">
@@ -39,7 +39,7 @@
   <button id="global-search-open" class="global-search-bar" type="button">🔍 <span>Search matches, players, teams or courts...</span></button>
   <section id="global-search" class="global-search" hidden aria-label="Global match search">
     <div class="global-search-head"><strong>Search matches</strong><button id="global-search-close" class="small-btn" type="button">Close ✕</button></div>
-    <div class="match-search-bar"><label>🔍 Search <input id="global-match-search" type="search" placeholder="Search match, player, team or court..."></label></div>
+    <div class="match-search-bar"><label>🔍 Search <span class="search-row"><input id="global-match-search" type="search" enterkeyhint="search" placeholder="Search match, player, team or court..."><button class="search-submit-btn" type="button" data-search-submit="global-match-search">Search</button></span></label></div>
     <div id="global-match-controls" class="match-controls"></div>
     <div id="global-match-results" aria-live="polite"></div>
   </section>
@@ -73,7 +73,7 @@
         <button id="scorer-sign-out" class="secondary-btn" type="button">Sign out</button>
         <button id="request-scorer-access" class="primary-btn" type="button" hidden>Request scorer access</button>
         <p id="scorer-error" class="form-error" role="alert"></p>
-        <div class="match-search-bar"><label>🔍 Search matches <input id="scorer-match-search" type="search" placeholder="Search match, player, team or court..."></label></div><div id="scorer-match-controls" class="match-controls"></div><p id="scorer-search-status" class="context-text" aria-live="polite"></p><div id="scorer-tournaments"></div>
+        <div class="match-search-bar"><label>🔍 Search matches <span class="search-row"><input id="scorer-match-search" type="search" enterkeyhint="search" placeholder="Search match, player, team or court..."><button class="search-submit-btn" type="button" data-search-submit="scorer-match-search">Search</button></span></label></div><div id="scorer-match-controls" class="match-controls"></div><p id="scorer-search-status" class="context-text" aria-live="polite"></p><div id="scorer-tournaments"></div>
       </div>
     </section>
 
@@ -403,7 +403,7 @@
         <button class="small-btn" type="button" id="add-referee">Add external referee</button>
         <button class="small-btn" type="button" id="add-player-referees">Add category players as referees</button>
         <button class="small-btn" type="button" id="auto-referees">Auto-assign referees</button></div>
-        <p id="scheduling-warnings" class="context-text"></p><div class="match-search-bar"><label>🔍 Search all matches in this tournament <input id="organizer-match-search" type="search" placeholder="Search match, player, team or court..."></label></div><div id="organizer-match-controls" class="match-controls"></div><div id="organizer-match-search-results" aria-live="polite"></div><div id="fixture-list" class="empty-state">Approve groups before generating fixtures.</div>
+        <p id="scheduling-warnings" class="context-text"></p><div class="match-search-bar"><label>🔍 Search all matches in this tournament <span class="search-row"><input id="organizer-match-search" type="search" enterkeyhint="search" placeholder="Search match, player, team or court..."><button class="search-submit-btn" type="button" data-search-submit="organizer-match-search">Search</button></span></label></div><div id="organizer-match-controls" class="match-controls"></div><div id="organizer-match-search-results" aria-live="polite"></div><div id="fixture-list" class="empty-state">Approve groups before generating fixtures.</div>
       </div>
     </section>
 
@@ -542,13 +542,13 @@
     </section>
   </main>
 
-  <script src="v2-model.js?v=search4"></script>
+  <script src="v2-model.js?v=search5"></script>
   <script src="v2-storage.js?v=tiebreak1"></script>
   <script src="v2-repository.js"></script>
   <script src="v2-export.js?v=tiebreak1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="v2-supabase.js"></script>
-  <script src="v2-app.js?v=search4"></script>
+  <script src="v2-app.js?v=search5"></script>
 </body>
 </html>
