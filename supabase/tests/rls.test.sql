@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(128);
+select plan(132);
 
 create function app_private.permission_default_probe()
 returns boolean
@@ -885,5 +885,39 @@ select is((select count(*) from public.published_tournaments), 1::bigint,
 select ok(not ((select data from public.published_tournaments where tournament_id = 'public-open') ? 'scorers'),
   'public projection contains no scorer management data');
 
+-- Player names in public projection: names only, no email/referee data.
+reset role;
+select is(app_private.entrant_player_names(
+  '{"type":"doubles","participants":{"p1":{"name":"Player A","email":"a@example.com"},"p2":{"name":"Player B"}},"teams":{"t1":{"name":"Team 01","playerIds":["p1","p2"]}}}'::jsonb,'t1'),
+  '["Player A","Player B"]'::jsonb, 'entrant player names resolve team members');
+select ok((app_private.safe_public_projection(jsonb_build_object('id','pn','name','PN','status','published',
+  'referees','{"r1":{"name":"Secret Referee"}}'::jsonb,
+  'categories', jsonb_build_object('men', jsonb_build_object('name','Men','type','doubles',
+    'participants','{"p1":{"name":"Player A","email":"a@example.com"},"p2":{"name":"Player B"},"p3":{"name":"Player C"},"p4":{"name":"Player D"}}'::jsonb,
+    'teams','{"t1":{"name":"Team 01","playerIds":["p1","p2"]},"t2":{"name":"Team 02","playerIds":["p3","p4"]}}'::jsonb,
+    'groups','{}'::jsonb,
+    'matches','{"m1":{"t1":"t1","t2":"t2","status":"scheduled","games":[],"referees":{"main":"r1"}}}'::jsonb,
+    'playoffs','{"matches":{}}'::jsonb))))::text like '%Player A%'),
+  'public projection includes real player names');
+select ok(not ((app_private.safe_public_projection(jsonb_build_object('id','pn','name','PN','status','published',
+  'referees','{"r1":{"name":"Secret Referee"}}'::jsonb,
+  'categories', jsonb_build_object('men', jsonb_build_object('name','Men','type','doubles',
+    'participants','{"p1":{"name":"Player A","email":"a@example.com"},"p2":{"name":"Player B"}}'::jsonb,
+    'teams','{"t1":{"name":"Team 01","playerIds":["p1","p2"]}}'::jsonb,
+    'groups','{}'::jsonb,
+    'matches','{"m1":{"t1":"t1","t2":"t1","status":"scheduled","games":[],"referees":{"main":"r1"}}}'::jsonb,
+    'playoffs','{"matches":{}}'::jsonb))))::text like '%example.com%'),
+  'public projection exposes no participant email');
+select ok(not ((app_private.safe_public_projection(jsonb_build_object('id','pn','name','PN','status','published',
+  'referees','{"r1":{"name":"Secret Referee"}}'::jsonb,
+  'categories', jsonb_build_object('men', jsonb_build_object('name','Men','type','doubles',
+    'participants','{"p1":{"name":"Player A"},"p2":{"name":"Player B"}}'::jsonb,
+    'teams','{"t1":{"name":"Team 01","playerIds":["p1","p2"]}}'::jsonb,
+    'groups','{}'::jsonb,
+    'matches','{"m1":{"t1":"t1","t2":"t1","status":"scheduled","games":[],"referees":{"main":"r1"}}}'::jsonb,
+    'playoffs','{"matches":{}}'::jsonb))))::text like '%Secret Referee%'),
+  'public projection exposes no referee names');
+
 select * from finish();
+
 rollback;
