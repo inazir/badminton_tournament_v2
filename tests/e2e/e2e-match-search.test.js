@@ -33,3 +33,18 @@ test("public search, filters, sort, url state, clear", async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test("global search bar visible on Setup, opens overlay, close returns", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#global-search-open")).toBeVisible();
+  await page.click("#global-search-open");
+  await expect(page.locator("#global-search")).toBeVisible();
+  await expect(page.locator("#global-match-search")).toBeFocused();
+  await page.fill("#global-match-search", "M37");
+  await expect(page.locator("#global-match-results")).toContainText(/matches|No matches/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#global-search")).toBeHidden();
+  await expect(page.locator("#tournaments")).toHaveClass(/active/);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});

@@ -287,7 +287,7 @@ function saveV2State() {
 function guardApplicationActions(event) {
   if (event.type === "click" && event.target.closest("#home-link")) return;
   if (event.type === "click" && event.target.closest("a[download]")) return;
-  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button")) return;
+  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button, #global-search-open, #global-search-close")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
       && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #scorer-sign-out, #export-backup")) return;
   if (event.type === "click" && applicationReady && !savingInProgress && localRecoveryMode
@@ -3831,7 +3831,7 @@ function renderScorerManagement(data) {
 }
 
 
-const matchControlState = { organizer: { filters: {}, sort: "number-asc" }, scorer: { filters: {}, sort: "time-asc" } };
+const matchControlState = { global: { filters: {}, sort: "time-asc" }, organizer: { filters: {}, sort: "number-asc" }, scorer: { filters: {}, sort: "time-asc" } };
 const MATCH_FILTERS = [["category","Category"],["status","Status"],["court","Court"],["group","Group"],["stage","Stage"],["team","Team"],["player","Player"]];
 const MATCH_SORTS = [["time-asc","Time ↑"],["time-desc","Time ↓"],["number-asc","Match no. ↑"],["number-desc","Match no. ↓"],["alpha","Alphabetical"],["court-asc","Court ↑"],["court-desc","Court ↓"]];
 function renderMatchControls(prefix, entries, onChange) {
@@ -3949,6 +3949,72 @@ function applyScorerMatchSearch() {
     ? `${results.length} of ${entries.length} matches` : `${entries.length} matches`;
 }
 document.getElementById("scorer-match-search")?.addEventListener("input", applyScorerMatchSearch);
+// Global search: persistent bar under header, overlay reusing matchSearch.
+let globalSearchPushed = false;
+function globalSearchEntries() {
+  if (document.body.classList.contains("scorer-mode")) {
+    return [...document.querySelectorAll("#scorer-tournaments form.scorer-match")].map((form) => {
+      try { const e = JSON.parse(form.dataset.entry || "{}");
+        return { form, ...e, label: `${e.number ? "M" + e.number : ""} · ${e.category} · ${e.stage}: ${e.first || "TBD"} vs ${e.second || "TBD"}` };
+      } catch { return { form, label: "" }; }
+    });
+  }
+  return organizerMatchSearchEntries().map((e) => ({ ...e, stage: e.stageName }));
+}
+function renderGlobalSearch() {
+  const input = document.getElementById("global-match-search");
+  const box = document.getElementById("global-match-results");
+  if (!input || !box) return;
+  const entries = globalSearchEntries();
+  renderMatchControls("global", entries, renderGlobalSearch);
+  const st = matchControlState.global;
+  const results = TournamentModel.matchSearch.apply(entries, { q: input.value.trim(), filters: st.filters, sort: st.sort });
+  box.innerHTML = results.length
+    ? `<p class="context-text">${results.length} of ${entries.length} matches</p>` + results.map((e, i) =>
+      `<button class="small-btn global-result" type="button" data-global-result="${escapeHtml(i)}">${escapeHtml(e.label)}${e.court ? ` · ${escapeHtml(e.court)}` : ""}${e.time ? ` · ${escapeHtml(e.time)}` : ""} · ${escapeHtml(TournamentModel.matchSearch.statusGroup(e))}</button>`).join("")
+    : `<p class="empty-state">No matches found. <button type="button" class="small-btn" data-global-clear>Clear filters</button></p>`;
+  box.querySelector("[data-global-clear]")?.addEventListener("click", () => {
+    matchControlState.global.filters = {}; input.value = ""; renderGlobalSearch();
+  });
+  box.querySelectorAll("[data-global-result]").forEach((btn) => btn.addEventListener("click", () => {
+    const entry = results[Number(btn.dataset.globalResult)];
+    closeGlobalSearch(true);
+    if (entry.form) {
+      entry.form.hidden = false;
+      entry.form.scrollIntoView({ behavior: "smooth", block: "center" });
+      entry.form.querySelector("input")?.focus({ preventScroll: true });
+      return;
+    }
+    selectedCategoryId = entry.categoryId || entry.category.id;
+    persistSelection(); renderApplication();
+    switchV2Tab(entry.routeStage === "playoff" ? "playoffs" : "fixtures");
+    const target = Array.from(document.querySelectorAll(".match-editor")).find((el) =>
+      (el.dataset.playoffMatchId || el.dataset.matchId) === entry.match.id);
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    target?.querySelector("input")?.focus({ preventScroll: true });
+  }));
+}
+function openGlobalSearch() {
+  const panel = document.getElementById("global-search");
+  if (!panel || !panel.hidden) return;
+  panel.hidden = false;
+  try { history.pushState({ globalSearch: true }, ""); globalSearchPushed = true; } catch {}
+  renderGlobalSearch();
+  document.getElementById("global-match-search")?.focus();
+}
+function closeGlobalSearch(skipHistory) {
+  const panel = document.getElementById("global-search");
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  if (!skipHistory && globalSearchPushed) { globalSearchPushed = false; history.back(); }
+  else globalSearchPushed = false;
+}
+document.getElementById("global-search-open")?.addEventListener("click", openGlobalSearch);
+document.getElementById("global-search-close")?.addEventListener("click", () => closeGlobalSearch());
+document.getElementById("global-match-search")?.addEventListener("input", renderGlobalSearch);
+document.getElementById("global-search")?.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGlobalSearch(); });
+window.addEventListener?.("popstate", () => { globalSearchPushed = false; closeGlobalSearch(true); });
+
 
 function renderScorerWorkspace(data) {
   scorerWorkspace = data;

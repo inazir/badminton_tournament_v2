@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#073b30">
   <title>Badminton Tournament Manager</title>
-  <link rel="stylesheet" href="styles.css?v=search3">
+  <link rel="stylesheet" href="styles.css?v=search4">
 </head>
 <body>
   <header class="v2-header">
@@ -36,6 +36,13 @@
     <span id="sync-status">Loading local tournament data…</span>
   </div>
 
+  <button id="global-search-open" class="global-search-bar" type="button">🔍 <span>Search matches, players, teams or courts...</span></button>
+  <section id="global-search" class="global-search" hidden aria-label="Global match search">
+    <div class="global-search-head"><strong>Search matches</strong><button id="global-search-close" class="small-btn" type="button">Close ✕</button></div>
+    <div class="match-search-bar"><label>🔍 Search <input id="global-match-search" type="search" placeholder="Search match, player, team or court..."></label></div>
+    <div id="global-match-controls" class="match-controls"></div>
+    <div id="global-match-results" aria-live="polite"></div>
+  </section>
   <nav class="v2-nav" aria-label="Main navigation">
     <div data-group="setup">
       <button class="active" type="button" data-tab="tournaments">Tournaments</button>
@@ -535,13 +542,13 @@
     </section>
   </main>
 
-  <script src="v2-model.js?v=search3"></script>
+  <script src="v2-model.js?v=search4"></script>
   <script src="v2-storage.js?v=tiebreak1"></script>
   <script src="v2-repository.js"></script>
   <script src="v2-export.js?v=tiebreak1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="v2-supabase.js"></script>
-  <script src="v2-app.js?v=search3"></script>
+  <script src="v2-app.js?v=search4"></script>
 </body>
 </html>
