@@ -3840,7 +3840,7 @@ function renderMatchControls(prefix, entries, onChange) {
   const cat = state.filters.category?.[0];
   const scoped = cat ? entries.filter((e) => e.category === cat) : entries;
   const opts = TournamentModel.matchSearch.options(scoped);
-  box.innerHTML = MATCH_FILTERS.map(([key, label]) => `
+  box.innerHTML = MATCH_FILTERS.filter(([key]) => key !== "player" || opts.player.length).map(([key, label]) => `
     <label>${label}<select data-match-filter="${escapeHtml(key)}"><option value="">All</option>
     ${opts[key].map((v) => `<option value="${escapeHtml(v)}" ${state.filters[key]?.[0] === v ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}
     </select></label>`).join("")
@@ -3868,10 +3868,14 @@ function organizerMatchSearchEntries() {
   Object.values(tournament.categories || {}).forEach((category) => {
     const entrants = getCategoryEntrants(category);
     const names = Object.fromEntries(entrants.map((e) => [e.id, e.name]));
+    const playersOfEntrant = (id) => category.type === "doubles"
+      ? (category.teams?.[id]?.playerIds || []).map((pid) => category.participants?.[pid]?.name).filter(Boolean)
+      : [category.participants?.[id]?.name].filter(Boolean);
     Object.values(category.matches || {}).forEach((match) => entries.push({
       category, categoryId: category.id, match, stage: "group", routeStage: "group",
       number: TournamentModel.matchNumberOf(match), category: category.name,
-      first: names[match.t1] || "", second: names[match.t2] || "", court: match.court || "",
+      first: names[match.t1] || "", second: names[match.t2] || "",
+      players: [...playersOfEntrant(match.t1), ...playersOfEntrant(match.t2)], court: match.court || "",
       time: match.time || "", status: match.status || "", resultType: match.resultType || "",
       group: category.groups?.[match.groupId]?.name || "League", stageName: "Group",
       text: `${matchCode(match)} ${category.name} ${category.groups?.[match.groupId]?.name || "League"} Round ${match.round} Leg ${match.leg || 1} ${names[match.t1] || ""} ${names[match.t2] || ""} ${match.court || ""}`,
@@ -3884,6 +3888,8 @@ function organizerMatchSearchEntries() {
         category, categoryId: category.id, match, stage: "playoff", routeStage: "playoff",
         number: TournamentModel.matchNumberOf(match), category: category.name,
         first, second, court: match.court || "", time: match.time || "",
+        players: [...playersOfEntrant(TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t1)),
+                  ...playersOfEntrant(TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t2))],
         status: match.status || "", resultType: match.resultType || "",
         group: "", stageName: match.title || "Playoff",
         text: `${matchCode(match)} ${category.name} ${match.title} ${first} ${second} ${match.court || ""}`,

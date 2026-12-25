@@ -38,3 +38,20 @@ test("options + url round trip + invalid ignored",()=>{
  assert.equal(st.q,"M37"); assert.deepEqual(st.filters.status,["upcoming"]); assert.equal(st.sort,"time-asc");
  assert.equal(MS.toUrl(st).get("court"),"Court 2");
 });
+test("player filter uses real players, never team labels (regression)",()=>{
+ const T=[
+  {number:1,category:"Men",first:"Team 01",second:"Team 02",players:["Player A","Player B","Player C","Player D"],court:"Court 1",status:"scheduled",group:"Group A",stage:"Group"},
+  {number:2,category:"Men",first:"Team 03",second:"Team 01",players:["Player E","Player F","Player A","Player B"],court:"Court 2",status:"scheduled",group:"Group A",stage:"Group"},
+ ];
+ const o=MS.options(T);
+ assert.deepEqual(o.team,["Team 01","Team 02","Team 03"]);
+ assert.deepEqual(o.player,["Player A","Player B","Player C","Player D","Player E","Player F"]);
+ assert.deepEqual(MS.apply(T,{filters:{player:["Player A"]}}).map(e=>e.number),[1,2]);
+ assert.deepEqual(MS.apply(T,{filters:{player:["Player B"],category:["Men"],status:["upcoming"]}}).map(e=>e.number),[1,2]);
+ assert.deepEqual(MS.apply(T,{filters:{team:["Team 01"]}}).map(e=>e.number),[1,2]);
+ assert.equal(MS.apply(T,{q:"Player"}).length,2);
+ // No participant data (public/scorer payload): team labels are not players.
+ const bare=T.map(({players,...e})=>e);
+ assert.deepEqual(MS.options(bare).player,[]);
+ assert.deepEqual(MS.apply(bare,{filters:{player:["Team 01"]}}),[]);
+});

@@ -241,3 +241,7 @@ button, input, select, textarea, a { scroll-margin-bottom: 96px; }
 .match-controls select{width:100%;min-height:44px}
 .public-search{position:sticky;top:0;z-index:5;background:var(--card,#fff);padding:10px;border-radius:14px;box-shadow:0 1px 6px rgba(0,0,0,.12);margin-bottom:12px}
 .public-search input[type=search]{width:100%;min-height:44px;font-size:16px}
+
+.match-search-bar{position:sticky;top:0;z-index:6;background:var(--surface,#fff);padding:10px 0 2px}
+.match-search-bar input[type=search]{display:block;width:100%;min-height:48px;font-size:16px;border:2px solid var(--court,#0b6b50);border-radius:12px;padding:10px 12px;margin-top:4px}
+.public-search input[type=search]{border:2px solid var(--court,#0b6b50);border-radius:12px;padding:10px 12px}

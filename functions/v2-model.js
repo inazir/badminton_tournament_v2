@@ -3070,8 +3070,14 @@ const TournamentModel = (() => {
   // complete, group, stage}. Pure; never mutates input.
   const matchSearch = (() => {
     const norm = (v) => String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-    const playersOf = (e) => [e.first, e.second].filter(Boolean)
-      .flatMap((n) => String(n).split(/\s*[+&]\s*/)).map((n) => n.trim()).filter(Boolean);
+    // Real player names only: explicit e.players (from participant records),
+    // else split "A + B" entrant names. A team label like "Team 01" is never
+    // a player, so it yields no player options instead of wrong ones.
+    const playersOf = (e) => (Array.isArray(e.players) && e.players.length
+      ? e.players
+      : [e.first, e.second].filter((n) => /[+&]/.test(String(n || "")))
+        .flatMap((n) => String(n).split(/\s*[+&]\s*/)))
+      .map((n) => String(n).trim()).filter(Boolean);
     function statusGroup(e) {
       const st = norm(e.status);
       if (st === "suspended") return "suspended";
@@ -3084,7 +3090,7 @@ const TournamentModel = (() => {
       const q = norm(query); if (!q) return true;
       const num = q.match(/^m?(\d+)$/);
       if (num) return Number(e.number) === Number(num[1]);
-      const hay = norm([e.number ? `m${e.number}` : "", e.category, e.first, e.second,
+      const hay = norm([e.number ? `m${e.number}` : "", e.category, e.first, e.second, ...playersOf(e),
         e.court, e.group, e.stage, statusGroup(e)].filter(Boolean).join(" "));
       return q.split(" ").every((w) => hay.includes(w));
     }
