@@ -906,7 +906,7 @@ select ok(not ((app_private.safe_public_projection(jsonb_build_object('id','pn',
     'teams','{"t1":{"name":"Team 01","playerIds":["p1","p2"]}}'::jsonb,
     'groups','{}'::jsonb,
     'matches','{"m1":{"t1":"t1","t2":"t1","status":"scheduled","games":[],"referees":{"main":"r1"}}}'::jsonb,
-    'playoffs','{"matches":{}}'::jsonb))))::text like '%example.com%'),
+    'playoffs','{"matches":{}}'::jsonb))))::text like '%example.com%')),
   'public projection exposes no participant email');
 select ok(not ((app_private.safe_public_projection(jsonb_build_object('id','pn','name','PN','status','published',
   'referees','{"r1":{"name":"Secret Referee"}}'::jsonb,
@@ -915,7 +915,7 @@ select ok(not ((app_private.safe_public_projection(jsonb_build_object('id','pn',
     'teams','{"t1":{"name":"Team 01","playerIds":["p1","p2"]}}'::jsonb,
     'groups','{}'::jsonb,
     'matches','{"m1":{"t1":"t1","t2":"t1","status":"scheduled","games":[],"referees":{"main":"r1"}}}'::jsonb,
-    'playoffs','{"matches":{}}'::jsonb))))::text like '%Secret Referee%'),
+    'playoffs','{"matches":{}}'::jsonb))))::text like '%Secret Referee%')),
   'public projection exposes no referee names');
 
 select * from finish();
