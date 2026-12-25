@@ -3065,6 +3065,83 @@ const TournamentModel = (() => {
     }
     return warnings;
   }
+  // Unified match search/filter/sort (public, scorer, organizer).
+  // Entry: {number, category, first, second, court, time, status, resultType,
+  // complete, group, stage}. Pure; never mutates input.
+  const matchSearch = (() => {
+    const norm = (v) => String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+    const playersOf = (e) => [e.first, e.second].filter(Boolean)
+      .flatMap((n) => String(n).split(/\s*[+&]\s*/)).map((n) => n.trim()).filter(Boolean);
+    function statusGroup(e) {
+      const st = norm(e.status);
+      if (st === "suspended") return "suspended";
+      if (st === "cancelled") return "cancelled";
+      if (e.complete || st === "completed" || ["walkover","retirement","disqualification"].includes(norm(e.resultType))) return "completed";
+      if (st === "in-progress" || st === "in progress" || st === "live") return "live";
+      return "upcoming";
+    }
+    function matchesQuery(e, query) {
+      const q = norm(query); if (!q) return true;
+      const num = q.match(/^m?(\d+)$/);
+      if (num) return Number(e.number) === Number(num[1]);
+      const hay = norm([e.number ? `m${e.number}` : "", e.category, e.first, e.second,
+        e.court, e.group, e.stage, statusGroup(e)].filter(Boolean).join(" "));
+      return q.split(" ").every((w) => hay.includes(w));
+    }
+    const timeMin = (t) => { const m = String(t || "").match(/(\d{1,2}):(\d{2})/);
+      return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    const natural = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" });
+    function sortEntries(entries, sort) {
+      const byNum = (a, b) => (a.number ?? 1e9) - (b.number ?? 1e9);
+      const cmp = {
+        "time-asc": (a, b) => (timeMin(a.time) ?? 1e9) - (timeMin(b.time) ?? 1e9) || byNum(a, b),
+        "time-desc": (a, b) => (timeMin(b.time) ?? -1) - (timeMin(a.time) ?? -1) || byNum(a, b),
+        "number-asc": byNum, "number-desc": (a, b) => -byNum(a, b),
+        "alpha": (a, b) => natural(a.first, b.first) || natural(a.second, b.second) || byNum(a, b),
+        "court-asc": (a, b) => natural(a.court, b.court) || byNum(a, b),
+        "court-desc": (a, b) => natural(b.court, a.court) || byNum(a, b),
+      }[sort] || byNum;
+      return [...entries].sort(cmp);
+    }
+    function apply(entries, state = {}) {
+      const f = state.filters || {};
+      const inList = (v, list) => !list?.length || list.map(norm).includes(norm(v));
+      const filtered = entries.filter((e) => matchesQuery(e, state.q)
+        && inList(e.category, f.category) && inList(e.court, f.court)
+        && inList(e.group, f.group) && inList(e.stage, f.stage)
+        && inList(statusGroup(e), f.status)
+        && (!f.team?.length || [e.first, e.second].some((n) => inList(n, f.team)))
+        && (!f.player?.length || playersOf(e).some((n) => inList(n, f.player))));
+      return sortEntries(filtered, state.sort);
+    }
+    function options(entries) {
+      const uniq = (vals) => [...new Set(vals.filter(Boolean).map(String))].sort(natural);
+      return { category: uniq(entries.map(e=>e.category)), court: uniq(entries.map(e=>e.court)),
+        group: uniq(entries.map(e=>e.group)), stage: uniq(entries.map(e=>e.stage)),
+        status: uniq(entries.map(statusGroup)),
+        team: uniq(entries.flatMap(e=>[e.first,e.second])),
+        player: uniq(entries.flatMap(playersOf)) };
+    }
+    const SORTS = ["time-asc","time-desc","number-asc","number-desc","alpha","court-asc","court-desc"];
+    function parseUrl(params) {
+      const get = (k) => params.get(k) || "";
+      const list = (k) => get(k) ? [get(k)] : [];
+      const sort = SORTS.includes(get("sort")) ? get("sort") : "time-asc";
+      return { q: get("q"), sort, filters: { category: list("category"), team: list("team"),
+        player: list("player"), court: list("court"), status: list("status"),
+        group: list("group"), stage: list("stage") } };
+    }
+    function toUrl(state) {
+      const p = new URLSearchParams();
+      if (state.q) p.set("q", state.q);
+      for (const [k, v] of Object.entries(state.filters || {})) if (v?.length) p.set(k, v[0]);
+      if (state.sort && state.sort !== "time-asc") p.set("sort", state.sort);
+      return p;
+    }
+    return { norm, playersOf, statusGroup, matchesQuery, sortEntries, apply, options, parseUrl, toUrl, SORTS };
+  })();
+
+
   return {
     planSchedule,
     parseScheduleTime,
@@ -3089,6 +3166,7 @@ const TournamentModel = (() => {
     createTournament,
     matchNumberOf,
     matchLabel,
+    matchSearch,
     allTournamentMatches,
     assignMatchNumbers,
     matchHasScore,
