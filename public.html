@@ -1,17 +1,17 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#073b30">
-<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search4"></head><body class="public-page">
+<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search5"></head><body class="public-page">
 <main style="max-width:900px;margin:auto;padding:16px"><h1 id="title">Public tournament</h1>
 <p id="updated" class="context-text"></p>
 <section class="public-search" aria-label="Search matches">
-<label>Search matches <input id="public-search" type="search" placeholder="🔍 Search match, player, team or court..."></label>
+<label>Search matches <span class="search-row"><input id="public-search" type="search" enterkeyhint="search" placeholder="🔍 Search match, player, team or court..."><button class="search-submit-btn" type="button" data-search-submit="public-search">Search</button></span></label>
 <div id="public-controls" class="match-controls"></div>
 <p id="public-count" class="context-text" aria-live="polite"></p>
 </section>
 <div id="public-results"></div>
 <div id="content">Loading…</div></main>
 <script src="supabase-config.js"></script>
-<script src="v2-model.js?v=search4"></script>
+<script src="v2-model.js?v=search5"></script>
 <script>
 const params=new URLSearchParams(location.search);
 const id=params.get("t");
@@ -54,6 +54,9 @@ function render(){
 }
 document.getElementById("public-search").value=state.q;
 document.getElementById("public-search").addEventListener("input",e=>{state.q=e.target.value;render();});
+function submitPublicSearch(){const i=document.getElementById("public-search");state.q=i.value;render();i.blur();document.getElementById("public-results")?.scrollIntoView({behavior:"smooth",block:"start"});}
+document.querySelector("[data-search-submit='public-search']")?.addEventListener("click",submitPublicSearch);
+document.getElementById("public-search").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();submitPublicSearch();}});
 async function load(){
  if(!id){document.getElementById("content").textContent="No tournament specified.";return;}
  try{
