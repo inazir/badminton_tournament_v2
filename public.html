@@ -1,17 +1,17 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#073b30">
-<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search1"></head><body class="public-page">
+<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search5"></head><body class="public-page">
 <main style="max-width:900px;margin:auto;padding:16px"><h1 id="title">Public tournament</h1>
 <p id="updated" class="context-text"></p>
 <section class="public-search" aria-label="Search matches">
-<label>Search matches <input id="public-search" type="search" placeholder="Search match, team, player or court..."></label>
+<label>Search matches <span class="search-row"><input id="public-search" type="search" enterkeyhint="search" placeholder="🔍 Search match, player, team or court..."><button class="search-submit-btn" type="button" data-search-submit="public-search">Search</button></span></label>
 <div id="public-controls" class="match-controls"></div>
 <p id="public-count" class="context-text" aria-live="polite"></p>
 </section>
 <div id="public-results"></div>
 <div id="content">Loading…</div></main>
 <script src="supabase-config.js"></script>
-<script src="v2-model.js?v=search1"></script>
+<script src="v2-model.js?v=search5"></script>
 <script>
 const params=new URLSearchParams(location.search);
 const id=params.get("t");
@@ -24,7 +24,7 @@ function match(m){
  const code=m.match_code||(m.number?`M${m.number}`:"");
  const side=k=>`<div class="pm-side"><span>${esc(m[k]||"TBD")}</span><span class="pm-score">${(m.games||[]).map(g=>`<b>${esc(g[k])}</b>`).join("")}</span></div>`;
  const info=[m.category,m.group,m.stage,m.time&&`proposed ${m.time}`,m.court].filter(Boolean).join(" · ");
- return `<li class="pm${MS.statusGroup(m)==="live"?" live":""}"><div class="pm-top"><span><strong class="match-code">${esc(code)}</strong> ${esc(info)}</span><span class="pm-status">${esc(MS.statusGroup(m))} ${esc(m.resultType&&m.resultType!=="normal"?m.resultType:"")}</span></div>${side("first")}${side("second")}</li>`;
+ return `<li class="pm${MS.statusGroup(m)==="live"?" live":""}" id="match-${esc(code)}" tabindex="-1"><div class="pm-top"><span><strong class="match-code">${esc(code)}</strong> ${esc(info)}</span><span class="pm-status">${esc(MS.statusGroup(m))} ${esc(m.resultType&&m.resultType!=="normal"?m.resultType:"")}</span></div>${side("first")}${side("second")}</li>`;
 }
 function syncUrl(){
  const p=MS.toUrl(state); if(id)p.set("t",id);
@@ -33,7 +33,7 @@ function syncUrl(){
 function renderControls(){
  const cat=state.filters.category?.[0];
  const opts=MS.options(cat?entries.filter(e=>e.category===cat):entries);
- document.getElementById("public-controls").innerHTML=FILTERS.map(([k,l])=>
+ document.getElementById("public-controls").innerHTML=FILTERS.filter(([k])=>k!=="player"||opts.player.length).map(([k,l])=>
   `<label>${l}<select data-f="${k}"><option value="">All</option>${opts[k].map(v=>
    `<option value="${esc(v)}" ${state.filters[k]?.[0]===v?"selected":""}>${esc(v)}</option>`).join("")}</select></label>`).join("")
   +`<label>Sort<select data-sort>${SORTS.map(([v,l])=>`<option value="${v}" ${state.sort===v?"selected":""}>${l}</option>`).join("")}</select></label>
@@ -54,6 +54,9 @@ function render(){
 }
 document.getElementById("public-search").value=state.q;
 document.getElementById("public-search").addEventListener("input",e=>{state.q=e.target.value;render();});
+function submitPublicSearch(){const i=document.getElementById("public-search");state.q=i.value;render();i.blur();document.getElementById("public-results")?.scrollIntoView({behavior:"smooth",block:"start"});}
+document.querySelector("[data-search-submit='public-search']")?.addEventListener("click",submitPublicSearch);
+document.getElementById("public-search").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();submitPublicSearch();}});
 async function load(){
  if(!id){document.getElementById("content").textContent="No tournament specified.";return;}
  try{
@@ -84,5 +87,6 @@ async function load(){
   }
  }catch(e){/* keep existing content on transient error */}
 }
+document.getElementById("public-results").addEventListener("click",e=>{const li=e.target.closest(".pm");if(!li)return;li.classList.add("highlight");li.scrollIntoView({behavior:"smooth",block:"center"});setTimeout(()=>li.classList.remove("highlight"),1600);});
 load(); setInterval(load,15000);
 </script></body></html>

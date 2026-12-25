@@ -287,7 +287,7 @@ function saveV2State() {
 function guardApplicationActions(event) {
   if (event.type === "click" && event.target.closest("#home-link")) return;
   if (event.type === "click" && event.target.closest("a[download]")) return;
-  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button")) return;
+  if (event.type === "click" && applicationReady && event.target.closest(".v2-nav button, .nav-groups button, #global-search-open, #global-search-close, [data-search-submit]")) return;
   if (event.type === "click" && applicationReady && !savingInProgress
       && event.target.closest("#reload-cloud, #use-local, #google-sign-out, #scorer-sign-out, #export-backup")) return;
   if (event.type === "click" && applicationReady && !savingInProgress && localRecoveryMode
@@ -3831,7 +3831,7 @@ function renderScorerManagement(data) {
 }
 
 
-const matchControlState = { organizer: { filters: {}, sort: "number-asc" }, scorer: { filters: {}, sort: "time-asc" } };
+const matchControlState = { global: { filters: {}, sort: "time-asc" }, organizer: { filters: {}, sort: "number-asc" }, scorer: { filters: {}, sort: "time-asc" } };
 const MATCH_FILTERS = [["category","Category"],["status","Status"],["court","Court"],["group","Group"],["stage","Stage"],["team","Team"],["player","Player"]];
 const MATCH_SORTS = [["time-asc","Time ↑"],["time-desc","Time ↓"],["number-asc","Match no. ↑"],["number-desc","Match no. ↓"],["alpha","Alphabetical"],["court-asc","Court ↑"],["court-desc","Court ↓"]];
 function renderMatchControls(prefix, entries, onChange) {
@@ -3840,7 +3840,7 @@ function renderMatchControls(prefix, entries, onChange) {
   const cat = state.filters.category?.[0];
   const scoped = cat ? entries.filter((e) => e.category === cat) : entries;
   const opts = TournamentModel.matchSearch.options(scoped);
-  box.innerHTML = MATCH_FILTERS.map(([key, label]) => `
+  box.innerHTML = MATCH_FILTERS.filter(([key]) => key !== "player" || opts.player.length).map(([key, label]) => `
     <label>${label}<select data-match-filter="${escapeHtml(key)}"><option value="">All</option>
     ${opts[key].map((v) => `<option value="${escapeHtml(v)}" ${state.filters[key]?.[0] === v ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}
     </select></label>`).join("")
@@ -3868,10 +3868,14 @@ function organizerMatchSearchEntries() {
   Object.values(tournament.categories || {}).forEach((category) => {
     const entrants = getCategoryEntrants(category);
     const names = Object.fromEntries(entrants.map((e) => [e.id, e.name]));
+    const playersOfEntrant = (id) => category.type === "doubles"
+      ? (category.teams?.[id]?.playerIds || []).map((pid) => category.participants?.[pid]?.name).filter(Boolean)
+      : [category.participants?.[id]?.name].filter(Boolean);
     Object.values(category.matches || {}).forEach((match) => entries.push({
       category, categoryId: category.id, match, stage: "group", routeStage: "group",
       number: TournamentModel.matchNumberOf(match), category: category.name,
-      first: names[match.t1] || "", second: names[match.t2] || "", court: match.court || "",
+      first: names[match.t1] || "", second: names[match.t2] || "",
+      players: [...playersOfEntrant(match.t1), ...playersOfEntrant(match.t2)], court: match.court || "",
       time: match.time || "", status: match.status || "", resultType: match.resultType || "",
       group: category.groups?.[match.groupId]?.name || "League", stageName: "Group",
       text: `${matchCode(match)} ${category.name} ${category.groups?.[match.groupId]?.name || "League"} Round ${match.round} Leg ${match.leg || 1} ${names[match.t1] || ""} ${names[match.t2] || ""} ${match.court || ""}`,
@@ -3884,6 +3888,8 @@ function organizerMatchSearchEntries() {
         category, categoryId: category.id, match, stage: "playoff", routeStage: "playoff",
         number: TournamentModel.matchNumberOf(match), category: category.name,
         first, second, court: match.court || "", time: match.time || "",
+        players: [...playersOfEntrant(TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t1)),
+                  ...playersOfEntrant(TournamentModel.resolvePlayoffParticipant(category.playoffs, match.t2))],
         status: match.status || "", resultType: match.resultType || "",
         group: "", stageName: match.title || "Playoff",
         text: `${matchCode(match)} ${category.name} ${match.title} ${first} ${second} ${match.court || ""}`,
@@ -3943,6 +3949,89 @@ function applyScorerMatchSearch() {
     ? `${results.length} of ${entries.length} matches` : `${entries.length} matches`;
 }
 document.getElementById("scorer-match-search")?.addEventListener("input", applyScorerMatchSearch);
+// Global search: persistent bar under header, overlay reusing matchSearch.
+let globalSearchPushed = false;
+function globalSearchEntries() {
+  if (document.body.classList.contains("scorer-mode")) {
+    return [...document.querySelectorAll("#scorer-tournaments form.scorer-match")].map((form) => {
+      try { const e = JSON.parse(form.dataset.entry || "{}");
+        return { form, ...e, label: `${e.number ? "M" + e.number : ""} · ${e.category} · ${e.stage}: ${e.first || "TBD"} vs ${e.second || "TBD"}` };
+      } catch { return { form, label: "" }; }
+    });
+  }
+  return organizerMatchSearchEntries().map((e) => ({ ...e, stage: e.stageName }));
+}
+function renderGlobalSearch() {
+  const input = document.getElementById("global-match-search");
+  const box = document.getElementById("global-match-results");
+  if (!input || !box) return;
+  const entries = globalSearchEntries();
+  renderMatchControls("global", entries, renderGlobalSearch);
+  const st = matchControlState.global;
+  const results = TournamentModel.matchSearch.apply(entries, { q: input.value.trim(), filters: st.filters, sort: st.sort });
+  box.innerHTML = results.length
+    ? `<p class="context-text">${results.length} of ${entries.length} matches</p>` + results.map((e, i) =>
+      `<button class="small-btn global-result" type="button" data-global-result="${escapeHtml(i)}">${escapeHtml(e.label)}${e.court ? ` · ${escapeHtml(e.court)}` : ""}${e.time ? ` · ${escapeHtml(e.time)}` : ""} · ${escapeHtml(TournamentModel.matchSearch.statusGroup(e))}</button>`).join("")
+    : `<p class="empty-state">No matches found. <button type="button" class="small-btn" data-global-clear>Clear filters</button></p>`;
+  box.querySelector("[data-global-clear]")?.addEventListener("click", () => {
+    matchControlState.global.filters = {}; input.value = ""; renderGlobalSearch();
+  });
+  box.querySelectorAll("[data-global-result]").forEach((btn) => btn.addEventListener("click", () => {
+    const entry = results[Number(btn.dataset.globalResult)];
+    closeGlobalSearch(true);
+    if (entry.form) {
+      entry.form.hidden = false;
+      entry.form.scrollIntoView({ behavior: "smooth", block: "center" });
+      entry.form.querySelector("input")?.focus({ preventScroll: true });
+      return;
+    }
+    selectedCategoryId = entry.categoryId || entry.category.id;
+    persistSelection(); renderApplication();
+    switchV2Tab(entry.routeStage === "playoff" ? "playoffs" : "fixtures");
+    const target = Array.from(document.querySelectorAll(".match-editor")).find((el) =>
+      (el.dataset.playoffMatchId || el.dataset.matchId) === entry.match.id);
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    target?.querySelector("input")?.focus({ preventScroll: true });
+  }));
+}
+function openGlobalSearch() {
+  const panel = document.getElementById("global-search");
+  if (!panel || !panel.hidden) return;
+  panel.hidden = false;
+  try { history.pushState({ globalSearch: true }, ""); globalSearchPushed = true; } catch {}
+  renderGlobalSearch();
+  document.getElementById("global-match-search")?.focus();
+}
+function closeGlobalSearch(skipHistory) {
+  const panel = document.getElementById("global-search");
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  if (!skipHistory && globalSearchPushed) { globalSearchPushed = false; history.back(); }
+  else globalSearchPushed = false;
+}
+document.getElementById("global-search-open")?.addEventListener("click", openGlobalSearch);
+document.getElementById("global-search-close")?.addEventListener("click", () => closeGlobalSearch());
+document.getElementById("global-match-search")?.addEventListener("input", renderGlobalSearch);
+document.getElementById("global-search")?.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGlobalSearch(); });
+window.addEventListener?.("popstate", () => { globalSearchPushed = false; closeGlobalSearch(true); });
+// Search button / Enter: instant filtering already applied; just close keyboard + show results.
+function submitMatchSearch(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.blur();
+  const targets = { "global-match-search": "global-match-results",
+    "organizer-match-search": "organizer-match-search-results",
+    "scorer-match-search": "scorer-search-status" };
+  document.getElementById(targets[inputId])?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+document.querySelectorAll?.("[data-search-submit]").forEach((btn) =>
+  btn.addEventListener("click", () => submitMatchSearch(btn.dataset.searchSubmit)));
+["global-match-search", "organizer-match-search", "scorer-match-search"].forEach((id) =>
+  document.getElementById(id)?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitMatchSearch(id); }
+  }));
+
 
 function renderScorerWorkspace(data) {
   scorerWorkspace = data;
@@ -3961,7 +4050,7 @@ function renderScorerWorkspace(data) {
             <form class="scorer-match" data-score-tournament="${escapeHtml(tournament.id)}"
               data-score-category="${escapeHtml(category.id)}" data-score-match="${escapeHtml(match.id)}"
               data-score-stage="${escapeHtml(match.stage)}" data-match-number="${escapeHtml(match.match_number ?? match.matchNumber ?? "")}"
-              data-entry="${escapeHtml(JSON.stringify({ number: match.match_number ?? match.matchNumber ?? null, category: category.name, first: match.first || "", second: match.second || "", court: match.court || "", time: match.time || "", status: match.status || "", resultType: match.resultType || "", complete: Boolean(match.complete), group: match.group || "", stage: match.stageLabel || match.stage || match.title || "" }))}"
+              data-entry="${escapeHtml(JSON.stringify({ number: match.match_number ?? match.matchNumber ?? null, category: category.name, first: match.first || "", second: match.second || "", players: match.players || [], court: match.court || "", time: match.time || "", status: match.status || "", resultType: match.resultType || "", complete: Boolean(match.complete), group: match.group || "", stage: match.stageLabel || match.stage || match.title || "" }))}"
               data-search-text="${escapeHtml(`${matchCode(match)} ${category.name} ${label} ${match.first || ""} ${match.second || ""} ${match.court || ""}`)}">
               <h3><span class="match-code">${escapeHtml(matchCode(match))}</span> · ${escapeHtml(category.name)}${label ? ` · ${escapeHtml(label)}` : ""}: ${escapeHtml(match.first || "TBD")} vs ${escapeHtml(match.second || "TBD")}</h3>
               <p class="context-text">${escapeHtml([match.status, match.time, match.court].filter(Boolean).join(" · "))}</p>

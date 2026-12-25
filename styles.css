@@ -241,3 +241,20 @@ button, input, select, textarea, a { scroll-margin-bottom: 96px; }
 .match-controls select{width:100%;min-height:44px}
 .public-search{position:sticky;top:0;z-index:5;background:var(--card,#fff);padding:10px;border-radius:14px;box-shadow:0 1px 6px rgba(0,0,0,.12);margin-bottom:12px}
 .public-search input[type=search]{width:100%;min-height:44px;font-size:16px}
+
+.match-search-bar{position:sticky;top:0;z-index:6;background:var(--surface,#fff);padding:10px 0 2px}
+.match-search-bar input[type=search]{display:block;width:100%;min-height:48px;font-size:16px;border:2px solid var(--court,#0b6b50);border-radius:12px;padding:10px 12px;margin-top:4px}
+.public-search input[type=search]{border:2px solid var(--court,#0b6b50);border-radius:12px;padding:10px 12px}
+
+.global-search-bar{display:flex;align-items:center;gap:8px;width:100%;min-height:48px;margin:0 0 10px;padding:10px 12px;border:2px solid var(--court,#0b6b50);border-radius:12px;background:var(--surface,#fff);color:var(--muted,#47605a);font-size:16px;text-align:left;cursor:pointer}
+.global-search{position:fixed;inset:0;z-index:60;overflow:auto;background:var(--bg,#f1f4f3);padding:14px 14px calc(84px + env(safe-area-inset-bottom))}
+.global-search-head{display:flex;justify-content:space-between;align-items:center;font-size:1.1rem}
+.global-search .match-search-bar{top:0}
+.global-result{display:block;width:100%;text-align:left;margin:6px 0;padding:12px;min-height:48px}
+.pm.highlight{outline:3px solid var(--shuttle,#f2c230)}
+@media(min-width:900px){.global-search{inset:24px auto auto 50%;transform:translateX(-50%);width:min(760px,94vw);max-height:92vh;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.25)}}
+@media print{.global-search-bar,.global-search{display:none}}
+
+.search-row{display:flex;gap:8px;align-items:stretch;margin-top:4px}
+.search-row input[type=search]{flex:1;min-width:0;margin-top:0}
+.search-submit-btn{min-height:48px;padding:10px 18px;border:0;border-radius:12px;background:var(--court,#0b6b50);color:#fff;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap}
