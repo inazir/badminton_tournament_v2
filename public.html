@@ -1,17 +1,17 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#073b30">
-<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search1"></head><body class="public-page">
+<title>Public Tournament</title><link rel="stylesheet" href="styles.css?v=search2"></head><body class="public-page">
 <main style="max-width:900px;margin:auto;padding:16px"><h1 id="title">Public tournament</h1>
 <p id="updated" class="context-text"></p>
 <section class="public-search" aria-label="Search matches">
-<label>Search matches <input id="public-search" type="search" placeholder="Search match, team, player or court..."></label>
+<label>Search matches <input id="public-search" type="search" placeholder="🔍 Search match, player, team or court..."></label>
 <div id="public-controls" class="match-controls"></div>
 <p id="public-count" class="context-text" aria-live="polite"></p>
 </section>
 <div id="public-results"></div>
 <div id="content">Loading…</div></main>
 <script src="supabase-config.js"></script>
-<script src="v2-model.js?v=search1"></script>
+<script src="v2-model.js?v=search2"></script>
 <script>
 const params=new URLSearchParams(location.search);
 const id=params.get("t");
@@ -33,7 +33,7 @@ function syncUrl(){
 function renderControls(){
  const cat=state.filters.category?.[0];
  const opts=MS.options(cat?entries.filter(e=>e.category===cat):entries);
- document.getElementById("public-controls").innerHTML=FILTERS.map(([k,l])=>
+ document.getElementById("public-controls").innerHTML=FILTERS.filter(([k])=>k!=="player"||opts.player.length).map(([k,l])=>
   `<label>${l}<select data-f="${k}"><option value="">All</option>${opts[k].map(v=>
    `<option value="${esc(v)}" ${state.filters[k]?.[0]===v?"selected":""}>${esc(v)}</option>`).join("")}</select></label>`).join("")
   +`<label>Sort<select data-sort>${SORTS.map(([v,l])=>`<option value="${v}" ${state.sort===v?"selected":""}>${l}</option>`).join("")}</select></label>
